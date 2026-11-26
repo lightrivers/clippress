@@ -64,9 +64,10 @@ export async function locateFfmpeg(): Promise<{
     }
   }
 
-  // Fallback to PATH.
+  // Fallback to PATH. Both binaries must be usable.
   const version = await works(names.ffmpeg, ['-version'])
-  if (version.ok) {
+  const probeVersion = await works(names.ffprobe, ['-version'])
+  if (version.ok && probeVersion.ok) {
     const encoder = await works(names.ffmpeg, ['-hide_banner', '-h', 'encoder=libx265'])
     const has10Bit = /yuv420p10le/i.test(encoder.out)
     const versionLine = version.out.split(/\r?\n/)[0] || 'ffmpeg'

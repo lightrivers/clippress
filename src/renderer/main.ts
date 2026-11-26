@@ -525,55 +525,65 @@ function updateStartButtons(): void {
 
 async function addPaths(paths: string[]): Promise<void> {
   if (state.running || !paths.length) return
-  const recursive = $.includeSubdir.checked
-  toast(`正在扫描 ${paths.length} 个路径…`, 1800)
-  const scan = await api.scanPaths(paths, recursive)
-  if (!scan.paths.length) {
-    toast(
-      scan.skippedLrf
-        ? `未找到视频 · 已自动忽略 ${scan.skippedLrf} 个 .LRF 缓存`
-        : '未检测到支持的视频文件'
-    )
-    return
+  try {
+    const recursive = $.includeSubdir.checked
+    toast(`正在扫描 ${paths.length} 个路径…`, 1800)
+    const scan = await api.scanPaths(paths, recursive)
+    if (!scan.paths.length) {
+      toast(
+        scan.skippedLrf
+          ? `未找到视频 · 已自动忽略 ${scan.skippedLrf} 个 .LRF 缓存`
+          : '未检测到支持的视频文件'
+      )
+      return
+    }
+    const known = new Set(state.queue.map((item) => item.path.toLowerCase()))
+    const fresh = scan.paths.filter((p) => !known.has(p.toLowerCase()))
+    if (!fresh.length) {
+      toast('这些视频已经在队列里了')
+      return
+    }
+    toast(`正在探测 ${fresh.length} 个视频…`, 1800)
+    const probed = await api.probeFiles(fresh)
+    state.queue.push(...probed)
+    applyRisk()
+    renderCards()
+    const parts: string[] = [`已添加 ${probed.length} 个视频`]
+    if (scan.skippedLrf) parts.push(`自动忽略 ${scan.skippedLrf} 个 .LRF 缓存`)
+    toast(parts.join(' · '))
+  } catch (err) {
+    toast(`添加视频失败：${(err as Error).message}`, 5500)
   }
-  const known = new Set(state.queue.map((item) => item.path.toLowerCase()))
-  const fresh = scan.paths.filter((p) => !known.has(p.toLowerCase()))
-  if (!fresh.length) {
-    toast('这些视频已经在队列里了')
-    return
-  }
-  toast(`正在探测 ${fresh.length} 个视频…`, 1800)
-  const probed = await api.probeFiles(fresh)
-  state.queue.push(...probed)
-  applyRisk()
-  renderCards()
-  const parts: string[] = [`已添加 ${probed.length} 个视频`]
-  if (scan.skippedLrf) parts.push(`自动忽略 ${scan.skippedLrf} 个 .LRF 缓存`)
-  toast(parts.join(' · '))
 }
 
 async function addRecoveryA(paths: string[]): Promise<void> {
   if (state.recoveryRunning || !paths.length) return
-  const scan = await api.scanPaths(paths, false)
-  if (!scan.paths.length) {
-    toast('未检测到可恢复的 MP4 / MOV / M4V')
-    return
+  try {
+    const scan = await api.scanPaths(paths, false)
+    if (!scan.paths.length) {
+      toast('未检测到可恢复的 MP4 / MOV / M4V')
+      return
+    }
+    toast(`正在分析 ${scan.paths.length} 个成品的内部日期…`, 2000)
+    const result = await api.scanRecovery({
+      mode: 'A',
+      paths: scan.paths,
+      preferFilename: $.preferFn.checked
+    })
+    if (result.error) {
+      toast(result.error)
+      return
+    }
+    const known = new Set(state.modeA.map((item) => item.path.toLowerCase()))
+    const fresh = result.items.filter((item) => !known.has(item.path.toLowerCase()))
+    state.modeA.push(...fresh)
+    renderRecovery()
+    toast(
+      `已加入 ${fresh.length} 条待恢复成品${result.skippedLrf ? ` · 忽略 ${result.skippedLrf} 个 .LRF` : ''}`
+    )
+  } catch (err) {
+    toast(`分析成品失败：${(err as Error).message}`, 5500)
   }
-  toast(`正在分析 ${scan.paths.length} 个成品的内部日期…`, 2000)
-  const result = await api.scanRecovery({
-    mode: 'A',
-    paths: scan.paths,
-    preferFilename: $.preferFn.checked
-  })
-  if (result.error) {
-    toast(result.error)
-    return
-  }
-  const known = new Set(state.modeA.map((item) => item.path.toLowerCase()))
-  const fresh = result.items.filter((item) => !known.has(item.path.toLowerCase()))
-  state.modeA.push(...fresh)
-  renderRecovery()
-  toast(`已加入 ${fresh.length} 条待恢复成品${result.skippedLrf ? ` · 忽略 ${result.skippedLrf} 个 .LRF` : ''}`)
 }
 
 /* ------------------------------------------------------------------ */
@@ -958,10 +968,28 @@ async function startCompress(): Promise<void> {
   updateStartButtons()
   $.runLabel.textContent = `准备处理 ${targets.length} 个文件…`
   $.runBar.style.width = '0%'
-  const result = await api.startCompress(payload)
+  let result
+  try {
+    result = await api.startCompress(payload)
+  } catch (err) {
+    state.running = false
+    targets.forEach((item) => {
+      item.statusState = 'ready'
+      item.statusText = '等待处理'
+    })
+    updateStartButtons()
+    renderCards()
+    toast(`启动压制失败：${(err as Error).message}`)
+    return
+  }
   if (!result.ok) {
     state.running = false
+    targets.forEach((item) => {
+      item.statusState = 'ready'
+      item.statusText = '等待处理'
+    })
     updateStartButtons()
+    renderCards()
     toast(result.error || '启动压制失败')
     return
   }
@@ -987,7 +1015,16 @@ async function startRecovery(mode: 'A' | 'B'): Promise<void> {
     item.error = ''
   })
   renderRecovery()
-  const result = await api.startRecovery(targets, mode)
+  let result
+  try {
+    result = await api.startRecovery(targets, mode)
+  } catch (err) {
+    state.recoveryRunning = false
+    state.activeRecoveryMode = null
+    updateStartButtons()
+    toast(`启动恢复失败：${(err as Error).message}`)
+    return
+  }
   if (!result.ok) {
     state.recoveryRunning = false
     state.activeRecoveryMode = null
