@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import fsp from 'node:fs/promises'
 import path from 'node:path'
 import { execFile } from 'node:child_process'
-import { formatShanghai } from '../core/dates'
+import { formatMacSetFile } from '../core/dates'
 import type { FileTimeSyncResult, FileTimesAdapter } from '../core/compress'
 
 interface KoffiApi {
@@ -85,7 +85,7 @@ async function setWindowsFileTimes(filePath: string, dateMs: number): Promise<{ 
 function runSetFile(filePath: string, dateMs: number): Promise<{ ok: boolean; error: string }> {
   const setfile = '/usr/bin/SetFile'
   if (!fs.existsSync(setfile)) return Promise.resolve({ ok: true, error: '' })
-  const dateText = formatShanghai(dateMs)
+  const dateText = formatMacSetFile(dateMs)
   return new Promise((resolve) => {
     execFile(
       setfile,

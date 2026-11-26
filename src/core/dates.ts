@@ -86,6 +86,12 @@ export function formatAppleTag(epochMs: number): string {
   )
 }
 
+/** Format timestamp for macOS `/usr/bin/SetFile -d/-m "MM/DD/YYYY HH:MM:SS"` in UTC+08:00. */
+export function formatMacSetFile(epochMs: number): string {
+  const p = zonedParts(epochMs, SHANGHAI)
+  return `${pad2(p.month)}/${pad2(p.day)}/${p.year} ${pad2(p.hour)}:${pad2(p.minute)}:${pad2(p.second)}`
+}
+
 function parseNaiveComponents(s: string): number | null {
   const normalized = s
     .trim()

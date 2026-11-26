@@ -8,6 +8,7 @@ import {
   directorySourceDate,
   filenameDateTime,
   formatAppleTag,
+  formatMacSetFile,
   formatShanghai,
   formatUtcTag,
   fsTimes,
@@ -145,6 +146,15 @@ describe('三层日期标签格式', () => {
   it('Apple 标签带 +08:00', () => {
     const epoch = zonedEpoch(2026, 11, 24, 16, 39, 11, 0, SHANGHAI)
     expect(formatAppleTag(epoch)).toBe('2026-11-24T16:39:11+08:00')
+  })
+
+  it('macOS SetFile 使用 MM/DD/YYYY HH:MM:SS', () => {
+    expect(formatMacSetFile(zonedEpoch(2026, 11, 24, 16, 39, 11, 0, SHANGHAI))).toBe(
+      '11/24/2026 16:39:11'
+    )
+    expect(formatMacSetFile(zonedEpoch(2026, 1, 5, 9, 8, 7, 0, SHANGHAI))).toBe(
+      '01/05/2026 09:08:07'
+    )
   })
 
   it('zonedParts 往返一致', () => {

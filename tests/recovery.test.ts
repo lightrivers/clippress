@@ -280,6 +280,30 @@ describe('迭代视频与一对多冲突', () => {
     expect(items[0].checked).toBe(false)
     expect(items[0].status).toContain('未找到原片')
   })
+
+  it('模式 B 的三层状态检查成品自身（而非原片）', async () => {
+    const orig = tmpDir()
+    const out = tmpDir()
+    const origFile = write(orig, 'DJI_20261124163910_0002_D.MP4')
+    const outFile = write(out, 'DJI_20261124163910_0002_Mimo.mp4')
+    vi.mocked(probeMedia).mockImplementation(async (filePath) => {
+      if (path.resolve(filePath) === path.resolve(origFile)) {
+        return makeProbe({
+          formatTags: {
+            creation_time: '2026-11-24T08:39:11Z',
+            'com.apple.quicktime.creationdate': '2026-11-24T16:39:11+08:00'
+          }
+        })
+      }
+      expect(path.resolve(filePath)).toBe(path.resolve(outFile))
+      return makeProbe({ formatTags: {} })
+    })
+    const items = await scanModeB({ originalDir: orig, outputDir: out })
+    expect(items).toHaveLength(1)
+    expect(formatShanghai(items[0].targetDate)).toBe('2026-11-24 16:39:11')
+    expect(items[0].layers.container).toBe('missing')
+    expect(items[0].layers.apple).toBe('missing')
+  })
 })
 
 

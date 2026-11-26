@@ -361,6 +361,24 @@ export async function scanModeB(options: RecoveryScanOptions): Promise<RecoveryI
 
   for (const target of targets) {
     const item = baseItem(target, 'B', path.relative(options.outputDir, target))
+    try {
+      const tst = fs.statSync(target)
+      item.beforeSize = tst.size
+      item.afterSize = tst.size
+      item.fsCreation = tst.birthtimeMs || tst.ctimeMs
+      item.fsModified = tst.mtimeMs
+    } catch {
+      /* ignore */
+    }
+    let tprobe: MediaProbe | null = null
+    try {
+      tprobe = await probeMedia(target, options.tools ?? DEFAULT_TOOLS)
+      const tInner = internalDateInfo(tprobe)
+      item.innerDate = tInner?.epochMs ?? null
+      item.innerDateSource = tInner?.source ?? ''
+    } catch {
+      /* ignore */
+    }
     const { candidates, method } = matchSourcesForTarget(target, originals)
     item.matchMethod = method
     item.sourceCandidates = candidates
@@ -386,9 +404,6 @@ export async function scanModeB(options: RecoveryScanOptions): Promise<RecoveryI
           item.status = '⚠ 原片没有可用拍摄时间'
           item.warning = item.status
         }
-        item.layers = layersFor(sprobe, item.targetDate, null, null)
-        item.beforeSize = fs.statSync(target).size
-        item.afterSize = item.beforeSize
       } catch (err) {
         item.status = `⚠ 原片探测失败：${(err as Error).message}`
         item.warning = item.status
@@ -404,6 +419,20 @@ export async function scanModeB(options: RecoveryScanOptions): Promise<RecoveryI
       item.warning = item.status
       item.detail = '成品文件名已改写且无法自动配对，请从左侧只读原片池手动指定，或直接手动指定日期。'
     }
+    if (tprobe) {
+      item.layers = layersFor(tprobe, item.targetDate, item.fsCreation, item.fsModified)
+    } else {
+      let fsState: LayerState = 'missing'
+      if (item.fsCreation != null || item.fsModified != null) {
+        fsState =
+          item.targetDate != null &&
+          sameInstant(item.fsCreation, item.targetDate, 2) &&
+          sameInstant(item.fsModified, item.targetDate, 2)
+            ? 'ok'
+            : 'mismatch'
+      }
+      item.layers = { container: 'missing', apple: 'missing', fs: fsState }
+    }
     items.push(item)
   }
 
@@ -413,7 +442,6 @@ export async function scanModeB(options: RecoveryScanOptions): Promise<RecoveryI
       item.checked = false
       item.status = '⚠ 同一原片匹配到多个成品，已取消勾选，请手动确认'
       item.warning = item.status
-      item.ambiguous = true
     } else if (item.ambiguous) {
       item.checked = false
     }

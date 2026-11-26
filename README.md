@@ -110,7 +110,7 @@ ClipPress 用一条本地流水线解决三件事：
 - **原片只读**：ClipPress 只读取原片，绝不移动、改名、删除原片；所有产物写到输出目录。
 - **临时文件校验**：成品先写成目标目录旁的隐藏临时文件（`.xxx.tmp.mp4`），校验通过才算数：
   - 临时文件必须存在且非空、含有效视频流；
-  - 体积不得小于原片的 90%（防止压制异常产出残片）；
+  - 无损重封装（日期恢复）时体积不得小于原文件的 90%（防止重封装异常产出残片）；压制模式则校验有效视频流、编码/位深/hvc1 与零冗余 data 流；
   - 容器层 `creation_time` 与 Apple 拍摄日期必须与目标日期一致。
 - **原子替换**：只有校验全部通过，才用 `rename` 原子替换目标文件；任何一步失败都会删除临时文件并报错，绝不留下半成品。
 - **本地处理**：不联网、不上传，素材只在你自己的磁盘上流转。
@@ -198,7 +198,7 @@ clippress/
 
 ## English
 
-**ClipPress** is a local, offline Electron app that slims down action-camera footage (DJI Action 5 Pro and friends), makes a WeChat-friendly share copy, and — most importantly — **recovers shooting dates across three metadata layers with zero loss**: the MP4/MOV container `creation_time`, Apple's `com.apple.quicktime.creationdate`, and the filesystem creation/modification times. Every output is validated in a hidden temp file (valid video stream, size ≥ 90% of source, dates matching) before an atomic rename replaces the target. Originals are always opened read-only.
+**ClipPress** is a local, offline Electron app that slims down action-camera footage (DJI Action 5 Pro and friends), makes a WeChat-friendly share copy, and — most importantly — **recovers shooting dates across three metadata layers with zero loss**: the MP4/MOV container `creation_time`, Apple's `com.apple.quicktime.creationdate`, and the filesystem creation/modification times. Every output is validated in a hidden temp file (valid video stream, codec/tag checks, ≥ 90% size guard on lossless remux, dates matching) before an atomic rename replaces the target. Originals are always opened read-only.
 
 Three presets:
 
