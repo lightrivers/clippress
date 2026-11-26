@@ -1,0 +1,233 @@
+# ClipPress · 轻压影匣
+
+> 给 DJI Action 5 Pro 这类运动相机素材「瘦身 + 分享 + 找回拍摄日期」的本地小工具。
+> 全程离线处理，原片只读，不碰云端。
+
+![平台](https://img.shields.io/badge/platform-Windows%20%7C%20macOS-2F4A38)
+![Electron](https://img.shields.io/badge/Electron-45-47848F)
+![License](https://img.shields.io/badge/license-MIT-E7D8BC)
+
+---
+
+## 这是什么
+
+运动相机的原片越来越大：Action 5 Pro 一段 4K 素材动辄几百 MB 到几个 GB，塞进 NAS、传给手机、发微信都很痛苦。用常规工具二次压制，又经常把**拍摄日期**弄丢——相册时间线全乱，再也对不上「哪天在哪拍的」。
+
+ClipPress 用一条本地流水线解决三件事：
+
+1. **素材瘦身**：按场景选三档预设，x265 10bit / 无损直通 / 微信轻量版，一键批量压。
+2. **微信分享**：单独产出一份 5 Mbps 以内的 H.264 分享版，朋友圈、群聊不卡。
+3. **三层拍摄日期零丢失恢复**：容器层、Apple 元数据层、文件系统层三层同时校验与回写，压制后日期依然精准。
+
+## 三档预设
+
+| 预设 | 编码 | 关键参数 | 典型收益 | 适合场景 |
+| --- | --- | --- | --- | --- |
+| **日常瘦身** | libx265 10bit | CRF 28 · 原帧率 · 原分辨率 · 音频直通 | 体积约省 **62%**，画质几乎无感损失 | Action 5 Pro / Mac 裁剪后的日常片批量瘦身 |
+| **风景无损** | 无损直通（copy） | 剥离 720p 附图与废流 · `hvc1` + faststart | **0 画质损失**，约 0.3 秒/条 | 高画质风景片入库群晖前快速清洗，手机端秒开秒拖 |
+| **微信分享** | libx264 8bit | CRF 23 · 限速 5 Mbps · AAC 128k | 体积约省 **85%** | 另存一份极轻分享版，随时转发朋友圈不卡顿 |
+
+预设只是起点：编码器、CRF、位深、帧率、分辨率、音频、封装参数都可以在界面里逐项改，改完可存成自己的预设。
+
+## 三层拍摄日期零丢失恢复
+
+视频的「拍摄时间」其实藏在三个地方，任何一层丢了，相册时间线就会错：
+
+| 层 | 位置 | 丢失原因 |
+| --- | --- | --- |
+| **容器层** | MP4/MOV `creation_time` | 二次压制、剪辑导出、ffmpeg 默认不继承 |
+| **Apple 层** | `com.apple.quicktime.creationdate` | 非 Apple 工具重写文件时被丢弃 |
+| **文件系统层** | 文件创建时间 / 修改时间 | 复制、下载、解压、跨盘移动 |
+
+恢复流程：
+
+1. 扫描**只读原片池**与**成品目录**，按文件名、时长、分辨率自动配对；
+2. 逐层比对原片与成品的日期，界面用 `ok / mismatch / missing` 标出每一层状态；
+3. 对不上的成品做**无损 remux**（不重新编码，画质零损失）写回容器层与 Apple 层；
+4. 同步文件系统时间，最后**原子替换**目标文件。
+
+> 设计原则：宁可报错，也不猜。三层都能对上才算「恢复完成」。
+
+## 界面截图
+
+> 以下截图来自本机 Windows 11 实际运行（1060×700 窗口，1.5× 缩放截屏）。
+
+![主界面](docs/screenshot-main.png)
+
+![拍摄日期恢复](docs/screenshot-recovery.png)
+
+![双栏原片配对](docs/screenshot-mode-b.png)
+
+![高级参数抽屉](docs/screenshot-presets.png)
+
+## 下载与安装
+
+### Windows 10 / 11（x64）
+
+从 [Releases](../../releases) 下载：
+
+- `ClipPress-Setup-<版本>-x64.exe` — 向导安装：**可自定义安装目录**，自动创建桌面快捷方式与开始菜单项；
+- `ClipPress-Portable-<版本>-x64.exe` — 便携版，免安装，双击即用。
+
+安装包已内置 ffmpeg / ffprobe，**无需另外安装 FFmpeg**。
+
+### macOS 13+（Apple Silicon / Intel）
+
+- Apple Silicon（M1/M2/M3/M4）：`ClipPress-<版本>-arm64.dmg`
+- Intel：`ClipPress-<版本>-x64.dmg`
+
+> [!IMPORTANT]
+> **macOS 未签名：首次打开会提示「无法验证开发者」**
+>
+> 本项目暂未购买 Apple 开发者证书，App 没有签名和公证，这是**正常现象**，不是文件损坏。任选一种方式放行即可：
+>
+> **方式一（推荐，图形界面）**
+> 打开「访达 → 应用程序」，**按住 Control 键点按（或右键）ClipPress → 打开**；弹窗里再点一次「**打开**」。之后双击就能正常启动。
+>
+> **方式二（终端一键放行，最省事）**
+> ```bash
+> xattr -cr /Applications/ClipPress.app
+> ```
+> 回车后不会输出内容，属正常。命令只是清掉 App 的 quarantine 隔离标记，然后正常双击启动即可。
+>
+> 如果 App 放在别处，把路径换成实际位置，例如：
+> ```bash
+> xattr -cr ~/Downloads/ClipPress.app
+> ```
+
+## 使用流程
+
+1. 把视频文件（或整个文件夹）拖进主界面；
+2. 选择三档预设之一，需要时微调参数；
+3. 确认输出目录（默认在源文件旁建子目录，不会覆盖原片）；
+4. 点「开始」批量处理，可随时暂停 / 停止；
+5. 处理完到「日期恢复」页，查看三层日期状态，一键配对修复。
+
+## 安全红线
+
+处理素材最怕「越压越丢」，所以这里的原则是**只增不减、校验后才落盘**：
+
+- **原片只读**：ClipPress 只读取原片，绝不移动、改名、删除原片；所有产物写到输出目录。
+- **临时文件校验**：成品先写成目标目录旁的隐藏临时文件（`.xxx.tmp.mp4`），校验通过才算数：
+  - 临时文件必须存在且非空、含有效视频流；
+  - 体积不得小于原片的 90%（防止压制异常产出残片）；
+  - 容器层 `creation_time` 与 Apple 拍摄日期必须与目标日期一致。
+- **原子替换**：只有校验全部通过，才用 `rename` 原子替换目标文件；任何一步失败都会删除临时文件并报错，绝不留下半成品。
+- **本地处理**：不联网、不上传，素材只在你自己的磁盘上流转。
+
+## 源码开发
+
+环境要求：**Node.js 24+**，Windows 或 macOS。
+
+```bash
+npm install            # 安装依赖（含 electron / electron-builder）
+npm run dev            # 开发模式启动（electron-vite HMR）
+npm test               # 单元测试（vitest）
+npm run typecheck      # TypeScript 类型检查
+```
+
+### 准备内置 FFmpeg
+
+打包前必须先把 ffmpeg / ffprobe 放进 `resources/bin/`，脚本会校验版本与 libx265 10bit 能力：
+
+```bash
+# Windows
+node scripts/prepare-ffmpeg.mjs --platform win32
+# macOS Apple Silicon
+node scripts/prepare-ffmpeg.mjs --platform darwin-arm64
+# macOS Intel
+node scripts/prepare-ffmpeg.mjs --platform darwin-x64
+
+# 等价写法
+npm run prepare:ffmpeg
+```
+
+### 生成图标
+
+```bash
+npm run icons          # = node scripts/generate-icons.mjs
+```
+
+纯 Node 实现（不依赖 sharp），生成 `build/icon.svg / icon.png / icon.ico / icon.icns`。
+
+### 打包
+
+```bash
+# Windows（在 Windows 上执行）：NSIS 安装包 + 便携版
+npm run dist:win
+# → release/<version>/ClipPress-Setup-<version>-x64.exe
+# → release/<version>/ClipPress-Portable-<version>-x64.exe
+
+# macOS（在 macOS 上执行）：按架构分别出 dmg
+npm run dist:mac
+# → release/<version>/ClipPress-<version>-arm64.dmg
+# → release/<version>/ClipPress-<version>-x64.dmg
+```
+
+发布走 GitHub Actions：push 一个 `v*` tag（如 `v1.0.0`）即自动测试 → 三平台打包 → 创建 GitHub Release 并上传所有 exe / dmg；也可在 Actions 页面手动 `workflow_dispatch` 只跑打包、产物留在 Artifacts。
+
+## FFmpeg 内置与 GPL 说明
+
+- 安装包通过 electron-builder 的 `extraResources` 把 `resources/bin/` 映射为应用内的 `bin/`，运行时直接从 `process.resourcesPath/bin` 加载，**用户无需自备 FFmpeg**。
+- 来源：
+  - Windows：优先复制本机 `D:\AIWorkSpace\tools\opt\ffmpeg_9.0-essentials\bin` 的官方 essentials 构建；本机没有时自动下载 [BtbN/FFmpeg-Builds](https://github.com/BtbN/FFmpeg-Builds) 的 **win64 GPL 静态包**。
+  - macOS：下载 [martin-riedl FFmpeg builds](https://ffmpeg.martin-riedl.de/) 的 arm64 / amd64 静态构建。
+- 所有来源在落盘前都会实际运行校验：`ffmpeg -version`、`ffprobe -version`、`ffmpeg -h encoder=libx265` 必须包含 `yuv420p10le`，否则脚本以非 0 退出，绝不把坏二进制打进安装包。
+- **GPL 合规**：内置的 ffmpeg 是 GPL 构建（包含 libx265 等 GPL 组件），因此**分发的安装包整体需遵守 GPL 的相应义务**。ClipPress 自身代码以 MIT 许可（见 [LICENSE](LICENSE)），仅以独立进程方式调用 ffmpeg，不修改其源码。FFmpeg 源码与构建脚本见上方链接。
+
+## 目录结构
+
+```
+clippress/
+├─ src/
+│  ├─ core/        # 压制、探测、预设、日期恢复等纯逻辑（可单测）
+│  ├─ main/        # Electron 主进程、IPC、ffmpeg 定位、文件时间
+│  ├─ preload/     # 安全桥接
+│  ├─ renderer/    # 界面（HTML/CSS/TS）
+│  └─ shared/      # 主/渲染进程共享类型与 API
+├─ scripts/
+│  ├─ prepare-ffmpeg.mjs   # 下载/复制并校验内置 FFmpeg
+│  └─ generate-icons.mjs   # 纯 Node 生成 svg/png/ico/icns
+├─ resources/bin/          # 内置 ffmpeg/ffprobe（git 忽略，打包前生成）
+├─ build/                  # 图标等打包资源
+├─ tests/                  # vitest 单测
+└─ electron-builder.yml    # 打包配置
+```
+
+---
+
+## English
+
+**ClipPress** is a local, offline Electron app that slims down action-camera footage (DJI Action 5 Pro and friends), makes a WeChat-friendly share copy, and — most importantly — **recovers shooting dates across three metadata layers with zero loss**: the MP4/MOV container `creation_time`, Apple's `com.apple.quicktime.creationdate`, and the filesystem creation/modification times. Every output is validated in a hidden temp file (valid video stream, size ≥ 90% of source, dates matching) before an atomic rename replaces the target. Originals are always opened read-only.
+
+Three presets:
+
+| Preset | Codec | Notes |
+| --- | --- | --- |
+| Daily slim | libx265 10-bit, CRF 28 | ~62% smaller, visually lossless |
+| Scenic archive | stream copy | 0 quality loss, strips 720p extras, `hvc1` + faststart |
+| WeChat share | libx264 8-bit, CRF 23, max 5 Mbps | ~85% smaller, ready to forward |
+
+### Install
+
+- **Windows 10/11 x64** — `ClipPress-Setup-<version>-x64.exe` (wizard, custom install dir + desktop shortcut) or `ClipPress-Portable-<version>-x64.exe`.
+- **macOS 13+** — `ClipPress-<version>-arm64.dmg` (Apple Silicon) or `ClipPress-<version>-x64.dmg` (Intel). The app is **unsigned / not notarized**: on first launch, right-click the app → **Open** → **Open** again, or run `xattr -cr /Applications/ClipPress.app` in Terminal.
+
+FFmpeg and ffprobe are bundled — no separate installation needed. The bundled FFmpeg is a **GPL build** (includes libx265); redistributing the installers therefore carries GPL obligations. ClipPress itself is MIT-licensed and invokes FFmpeg as a separate process.
+
+### Develop
+
+```bash
+npm install
+npm run dev
+npm test
+node scripts/prepare-ffmpeg.mjs --platform win32   # or darwin-arm64 / darwin-x64
+npm run dist:win                                   # on Windows
+npm run dist:mac                                   # on macOS
+```
+
+## License
+
+[MIT](LICENSE) © lightrivers
+
+内置 FFmpeg 二进制为 GPL 许可，详见上文「FFmpeg 内置与 GPL 说明」。

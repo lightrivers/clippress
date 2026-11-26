@@ -1,0 +1,287 @@
+export type Encoder = 'libx265' | 'libx264' | 'copy'
+export type BitDepth = '10bit' | '8bit'
+export type Speed = 'veryfast' | 'fast' | 'medium' | 'slow'
+export type FpsMode = 'source' | 'half' | '25' | '30' | '50' | '60'
+export type ResolutionMode = 'source' | '1080p' | '720p'
+export type AudioMode = 'copy' | 'aac192' | 'aac128'
+
+export interface CompressParams {
+  encoder: Encoder
+  bit_depth: BitDepth
+  crf: number
+  maxrate_enabled: boolean
+  maxrate_mbps: number
+  speed: Speed
+  fps: FpsMode
+  resolution: ResolutionMode
+  audio: AudioMode
+  preserve_metadata: boolean
+  anti_reencode: boolean
+}
+
+export interface Preset {
+  id: string
+  name: string
+  suggest_subdir: string
+  suggest_suffix: string
+  params: CompressParams
+  /** UI-only story copy; derived from defaults when absent. */
+  shortName?: string
+  badge?: string
+  etaTag?: string
+  summary?: string
+  scene?: string
+}
+
+export interface PresetFile {
+  version: number
+  presets: Preset[]
+}
+
+export interface MediaProbeInfo {
+  path: string
+  formatName: string
+  duration: number
+  size: number
+  bitRate: number
+  formatTags: Record<string, string>
+  videoCodec: string
+  videoProfile: string
+  pixFmt: string
+  width: number
+  height: number
+  codecTag: string
+  fps: number
+  fpsFractionText: string
+  bitDepth: number
+  colorPrimaries: string
+  colorTransfer: string
+  colorSpace: string
+  colorRange: string
+  dataStreamCount: number
+  audioCount: number
+  attachedPicCount: number
+  isH264: boolean
+  isHevc: boolean
+}
+
+export type LayerState = 'ok' | 'mismatch' | 'missing'
+export interface LayerFlags {
+  container: LayerState
+  apple: LayerState
+  fs: LayerState
+}
+
+export interface CompressItem {
+  id: string
+  path: string
+  name: string
+  size: number
+  duration: number
+  width: number
+  height: number
+  fps: number
+  codec: string
+  profile: string
+  pixFmt: string
+  bitDepth: number
+  bitrate: number
+  isH264: boolean
+  isHevc: boolean
+  hasTrashStreams: boolean
+  shootDate: number | null
+  shootDateSource: string
+  checked: boolean
+  userTouched: boolean
+  progress: number
+  statusState: 'ready' | 'warn' | 'error' | 'ok'
+  statusText: string
+  outputPath: string | null
+  estimatedOutMB: number
+  beforeSize: number
+  afterSize: number
+  error: string
+  dateWarning: string
+}
+
+export interface RecoveryItem {
+  id: string
+  path: string
+  display: string
+  mode: 'A' | 'B'
+  targetDate: number | null
+  dateSource: string
+  action: 'none' | 'sync' | 'remux' | 'invalid'
+  needsRemux: boolean
+  checked: boolean
+  status: string
+  warning: string
+  sourcePath: string
+  sourceDisplay: string
+  sourceDate: number | null
+  sourceDateSource: string
+  sourceCandidates: string[]
+  matchMethod: string
+  ambiguous: boolean
+  manual: boolean
+  layers: LayerFlags
+  innerDate: number | null
+  innerDateSource: string
+  filenameDate: number | null
+  fsCreation: number | null
+  fsModified: number | null
+  progress: number
+  elapsed: number
+  beforeSize: number
+  afterSize: number
+  error: string
+  detail: string
+}
+
+export interface CompressJob {
+  itemId: string
+  src: string
+  dst: string
+  date: number | null
+}
+
+export interface CompressProgressEvent {
+  itemId: string
+  percent: number
+  overallPercent: number
+  index: number
+  total: number
+  phase: 'start' | 'progress' | 'done' | 'error' | 'stopped'
+  name: string
+  beforeSize?: number
+  afterSize?: number
+  error?: string
+}
+
+export interface RecoveryProgressEvent {
+  itemId: string
+  percent: number
+  overallPercent: number
+  index: number
+  total: number
+  phase: 'start' | 'progress' | 'done' | 'error' | 'stopped'
+  name: string
+  remuxed?: boolean
+  elapsed?: number
+  error?: string
+}
+
+export interface FfmpegStatus {
+  ready: boolean
+  ffmpegPath: string
+  ffprobePath: string
+  version: string
+  has10BitX265: boolean
+  source: 'bundled' | 'path' | 'missing'
+  message: string
+}
+
+export interface AppSettings {
+  outputMode: 'source' | 'custom'
+  customDir: string
+  subdir: string
+  suffix: string
+  includeSubdir: boolean
+  openFolder: boolean
+  preferFilename: boolean
+  lastManualDate: string
+}
+
+export interface StartupState {
+  presets: Preset[]
+  settings: AppSettings
+  ffmpeg: FfmpegStatus
+  platform: string
+  version: string
+}
+
+export interface ScanResult {
+  paths: string[]
+  added: number
+  skippedLrf: number
+  skippedOther: number
+  skippedDuplicate: number
+}
+
+export interface StartCompressResult {
+  ok: boolean
+  error?: string
+  total?: number
+}
+
+export interface RecoveryScanRequest {
+  mode: 'A' | 'B'
+  paths: string[]
+  sourceDir?: string
+  outputDir?: string
+  recursive?: boolean
+  preferFilename?: boolean
+}
+
+export interface RecoveryScanResult {
+  items: RecoveryItem[]
+  skippedLrf: number
+  error?: string
+}
+
+export interface StartRecoveryResult {
+  ok: boolean
+  error?: string
+  total?: number
+}
+
+export interface OpenFolderRequest {
+  dir: string
+  revealPath?: string
+}
+
+export interface ManualDatePayload {
+  itemId: string
+  mode: 'A' | 'B'
+  target: number
+}
+
+export interface SourcePickPayload {
+  itemId: string
+  mode: 'B'
+  sourcePath: string
+}
+
+export interface SourceCandidate {
+  path: string
+  name: string
+  date: number | null
+  dateSource: string
+}
+
+export interface CompressStartPayload {
+  items: Array<{ id: string; path: string; date: number | null; name: string }>
+  params: CompressParams
+  settings: Pick<
+    AppSettings,
+    'outputMode' | 'customDir' | 'subdir' | 'suffix' | 'openFolder'
+  >
+}
+
+export interface CompressFinishedPayload {
+  ok: number
+  fail: number
+  stopped: boolean
+  total: number
+  outputDirs: string[]
+  firstOutput: string
+  errors: string[]
+}
+
+export interface RecoveryFinishedPayload {
+  ok: number
+  fail: number
+  stopped: boolean
+  total: number
+  errors: string[]
+}

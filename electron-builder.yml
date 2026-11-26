@@ -1,0 +1,90 @@
+# ClipPress · 轻压影匣 — electron-builder 打包配置
+#
+# 本机/CI 统一用法：
+#   npm run build
+#   npx electron-builder --win  --x64 --publish never
+#   npx electron-builder --mac dmg --arm64 --publish never
+#   npx electron-builder --mac dmg --x64   --publish never
+#
+# 注意：打包前必须先跑 `node scripts/prepare-ffmpeg.mjs --platform ...`
+# 生成 resources/bin/ffmpeg(.exe)，否则安装包内不含 FFmpeg。
+
+appId: io.github.lightrivers.clippress
+productName: ClipPress
+copyright: Copyright © 2026 lightrivers
+
+directories:
+  buildResources: build
+  # 产物统一放 release/<version>/，GitHub Release job 直接收集 release/**/*
+  output: release/${version}
+
+# 只打包编译产物；生产依赖（koffi）由 electron-builder 自动收集
+files:
+  - out/**
+  - package.json
+
+# 内置 FFmpeg：resources/bin → <app>/resources/bin
+# 运行时 ffmpeg-locator 读取 process.resourcesPath/bin
+extraResources:
+  - from: resources/bin
+    to: bin
+    filter:
+      - "**/*"
+
+asar: true
+# koffi 是原生模块，必须解包到 asar 之外，否则打包后 require 会失败
+asarUnpack:
+  - "**/node_modules/koffi/**"
+  # koffi 3.x 的原生 .node 在平台包里（@koromix/koffi-win32-x64 等），也必须解包
+  - "**/node_modules/@koromix/**"
+
+# koffi 自带预编译二进制；禁止 rebuild，避免 CI 机器缺 C++ 工具链
+npmRebuild: false
+buildDependenciesFromSource: false
+
+# ---------------- Windows ----------------
+win:
+  icon: build/icon.ico
+  target:
+    - target: nsis
+      arch: [x64]
+    - target: portable
+      arch: [x64]
+
+nsis:
+  artifactName: ClipPress-Setup-${version}-x64.exe
+  oneClick: false                          # 传统向导，可选安装目录
+  perMachine: false
+  allowElevation: true
+  allowToChangeInstallationDirectory: true # 允许自定义安装目录
+  createDesktopShortcut: always            # 桌面快捷方式
+  createStartMenuShortcut: true
+  shortcutName: ClipPress
+  uninstallDisplayName: ClipPress ${version}
+  deleteAppDataOnUninstall: false
+
+portable:
+  artifactName: ClipPress-Portable-${version}-x64.exe
+
+# ---------------- macOS ----------------
+mac:
+  icon: build/icon.icns
+  category: public.app-category.video
+  identity: null              # 不签名（CI 同时设置 CSC_IDENTITY_AUTO_DISCOVERY=false）
+  hardenedRuntime: false
+  gatekeeperAssess: false
+  target:
+    - target: dmg
+      arch: [arm64]
+    - target: dmg
+      arch: [x64]
+
+dmg:
+  # 按 arch 分文件：ClipPress-1.0.0-arm64.dmg / ClipPress-1.0.0-x64.dmg
+  artifactName: ClipPress-${version}-${arch}.dmg
+  title: ClipPress ${version}
+  # 布局用 electron-builder 默认（App 图标 + Applications 链接），不自定义 contents，
+  # 避免漏写 path 导致 dmg 里没有 App。
+
+# 发布交给 .github/workflows/release.yml 里的 softprops/action-gh-release
+publish: null

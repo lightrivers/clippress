@@ -1,0 +1,603 @@
+import fs from 'node:fs'
+import fsp from 'node:fs/promises'
+import path from 'node:path'
+import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron'
+import type {
+  AppSettings,
+  CompressFinishedPayload,
+  CompressItem,
+  CompressProgressEvent,
+  CompressStartPayload,
+  CompressParams,
+  OpenFolderRequest,
+  Preset,
+  RecoveryFinishedPayload,
+  RecoveryItem,
+  RecoveryProgressEvent,
+  RecoveryScanRequest,
+  RecoveryScanResult,
+  ScanResult,
+  SourceCandidate,
+  StartCompressResult,
+  StartRecoveryResult
+} from '../shared/types'
+import { IPC } from '../shared/ipc'
+import type { ToolPaths } from '../core/tools'
+import type { FfmpegStatus } from '../shared/types'
+import { compressFile } from '../core/compress'
+import {
+  analyzeModeAFile,
+  iterVideoFiles,
+  recoverAItem,
+  recoverBItem,
+  scanModeB,
+  strictSourceDate
+} from '../core/recovery'
+import { probeMedia } from '../core/probe'
+import { directorySourceDate, formatShanghai } from '../core/dates'
+import {
+  buildDestination,
+  normalizeParams,
+  RECOVER_EXTS,
+  SOURCE_EXTS
+} from '../core/presets'
+import { fileTimes } from './file-times'
+import type { Store } from './store'
+
+interface Context {
+  win: BrowserWindow
+  store: Store
+  tools: ToolPaths
+  ffmpeg: FfmpegStatus
+}
+
+let ctx: Context | null = null
+let compressAbort: AbortController | null = null
+let recoveryAbort: AbortController | null = null
+
+function send(channel: string, payload: unknown): void {
+  if (ctx && !ctx.win.isDestroyed()) ctx.win.webContents.send(channel, payload)
+}
+
+function hashPath(filePath: string): string {
+  let h = 2166136261
+  for (let i = 0; i < filePath.length; i++) {
+    h ^= filePath.charCodeAt(i)
+    h = Math.imul(h, 16777619)
+  }
+  return (h >>> 0).toString(36)
+}
+
+function countLrf(root: string, recursive: boolean): number {
+  let total = 0
+  const walk = (dir: string): void => {
+    let entries: fs.Dirent[]
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true })
+    } catch {
+      return
+    }
+    for (const entry of entries) {
+      const full = path.join(dir, entry.name)
+      if (entry.isDirectory() && recursive) walk(full)
+      else if (entry.isFile() && path.extname(entry.name).toLowerCase() === '.lrf') total += 1
+    }
+  }
+  walk(root)
+  return total
+}
+
+function scanInputs(inputs: string[], recursive: boolean): ScanResult {
+  const paths: string[] = []
+  const seen = new Set<string>()
+  let skippedLrf = 0
+  let skippedOther = 0
+  let skippedDuplicate = 0
+
+  const addFile = (filePath: string): void => {
+    const ext = path.extname(filePath).toLowerCase()
+    if (ext === '.lrf') {
+      skippedLrf += 1
+      return
+    }
+    if (!SOURCE_EXTS.has(ext)) {
+      skippedOther += 1
+      return
+    }
+    const key = path.normalize(filePath).toLowerCase()
+    if (seen.has(key)) {
+      skippedDuplicate += 1
+      return
+    }
+    seen.add(key)
+    paths.push(path.resolve(filePath))
+  }
+
+  for (const raw of inputs) {
+    const abs = path.resolve(raw)
+    if (!fs.existsSync(abs)) {
+      skippedOther += 1
+      continue
+    }
+    const st = fs.statSync(abs)
+    if (st.isDirectory()) {
+      const before = skippedLrf
+      for (const file of iterVideoFiles(abs, recursive, SOURCE_EXTS)) addFile(file)
+      skippedLrf = before + countLrf(abs, recursive)
+      // Count .LRF literally as ignored cache, not "other".
+      skippedOther = Math.max(0, skippedOther)
+    } else {
+      addFile(abs)
+    }
+  }
+  return { paths, added: paths.length, skippedLrf, skippedOther, skippedDuplicate }
+}
+
+async function mapLimit<T, R>(
+  items: T[],
+  limit: number,
+  fn: (item: T, index: number) => Promise<R>
+): Promise<R[]> {
+  const results = new Array<R>(items.length)
+  let cursor = 0
+  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (true) {
+      const i = cursor++
+      if (i >= items.length) return
+      results[i] = await fn(items[i], i)
+    }
+  })
+  await Promise.all(workers)
+  return results
+}
+
+async function probeToItem(filePath: string): Promise<CompressItem> {
+  const id = `C_${hashPath(filePath)}`
+  const base: CompressItem = {
+    id,
+    path: filePath,
+    name: path.basename(filePath),
+    size: 0,
+    duration: 0,
+    width: 0,
+    height: 0,
+    fps: 0,
+    codec: '',
+    profile: '',
+    pixFmt: '',
+    bitDepth: 8,
+    bitrate: 0,
+    isH264: false,
+    isHevc: false,
+    hasTrashStreams: false,
+    shootDate: null,
+    shootDateSource: '',
+    checked: true,
+    userTouched: false,
+    progress: 0,
+    statusState: 'ready',
+    statusText: '就绪 · 压制并同步拍摄日期',
+    outputPath: null,
+    estimatedOutMB: 0,
+    beforeSize: 0,
+    afterSize: 0,
+    error: '',
+    dateWarning: ''
+  }
+  try {
+    const probe = await probeMedia(filePath, ctx?.tools)
+    let dateInfo
+    try {
+      dateInfo = directorySourceDate(probe, filePath)
+    } catch {
+      dateInfo = null
+    }
+    return {
+      ...base,
+      size: probe.size,
+      duration: probe.duration,
+      width: probe.width,
+      height: probe.height,
+      fps: probe.fpsValue,
+      codec: probe.videoCodec,
+      profile: probe.videoProfile,
+      pixFmt: probe.pixFmt,
+      bitDepth: probe.bitDepth,
+      bitrate: probe.bitRate / 1_000_000,
+      isH264: probe.isH264,
+      isHevc: probe.isHevc,
+      hasTrashStreams: probe.dataStreamCount > 0 || probe.attachedPicCount > 0,
+      shootDate: dateInfo?.epochMs ?? null,
+      shootDateSource: dateInfo?.source ?? '未识别',
+      beforeSize: probe.size,
+      statusText: probe.isHevc ? '就绪 · 压制并同步拍摄日期' : '就绪 · 将按预设转码'
+    }
+  } catch (err) {
+    return {
+      ...base,
+      checked: false,
+      statusState: 'error',
+      statusText: `探测失败：${(err as Error).message}`,
+      error: (err as Error).message
+    }
+  }
+}
+
+export function registerIpc(context: Context): void {
+  ctx = context
+  const win = context.win
+
+  ipcMain.handle(IPC.startup, async () => ({
+    presets: context.store.getPresets(),
+    settings: context.store.getSettings(),
+    ffmpeg: context.ffmpeg,
+    platform: process.platform,
+    version: app.getVersion()
+  }))
+
+  ipcMain.handle(IPC.chooseFiles, async () => {
+    const result = await dialog.showOpenDialog(win, {
+      title: '选择视频文件',
+      properties: ['openFile', 'multiSelections'],
+      filters: [
+        {
+          name: '视频文件',
+          extensions: [
+            'mp4', 'mov', 'm4v', 'mkv', 'avi', 'mts', 'm2ts',
+            'ts', '3gp', '3g2', 'wmv', 'webm', 'flv'
+          ]
+        },
+        { name: '所有文件', extensions: ['*'] }
+      ]
+    })
+    return result.canceled ? [] : result.filePaths
+  })
+
+  ipcMain.handle(IPC.chooseFolder, async () => {
+    const result = await dialog.showOpenDialog(win, {
+      title: '选择文件夹',
+      properties: ['openDirectory']
+    })
+    return result.canceled ? null : (result.filePaths[0] ?? null)
+  })
+
+  ipcMain.handle(IPC.scanPaths, async (_event, paths: string[], recursive: boolean) => {
+    return scanInputs(paths, recursive)
+  })
+
+  ipcMain.handle(IPC.probeFiles, async (_event, paths: string[]) => {
+    return mapLimit(paths, 4, (p) => probeToItem(p))
+  })
+
+  ipcMain.handle(IPC.saveSettings, async (_event, patch: Partial<AppSettings>) => {
+    return context.store.saveSettings(patch)
+  })
+
+  ipcMain.handle(IPC.getSettings, async () => context.store.getSettings())
+
+  ipcMain.handle(IPC.getPresets, async () => context.store.getPresets())
+
+  ipcMain.handle(IPC.savePreset, async (_event, presets: Preset[]) => {
+    return context.store.savePresets(presets)
+  })
+
+  ipcMain.handle(IPC.resetPresets, async () => context.store.resetPresets())
+
+  ipcMain.handle(IPC.startCompress, async (_event, payload: CompressStartPayload): Promise<StartCompressResult> => {
+    if (compressAbort) return { ok: false, error: '已有压制任务正在运行' }
+    if (!payload.items.length) return { ok: false, error: '没有勾选的文件' }
+    if (!context.ffmpeg.ready) return { ok: false, error: context.ffmpeg.message }
+    const params: CompressParams = normalizeParams(payload.params)
+    const reserved = new Set<string>()
+    const jobs: Array<{ id: string; src: string; dst: string; date: number | null; name: string }> = []
+    try {
+      for (const item of payload.items) {
+        const dst = buildDestination({
+          src: item.path,
+          suffix: payload.settings.suffix,
+          outMode: payload.settings.outputMode,
+          customDir: payload.settings.customDir,
+          subdir: payload.settings.subdir,
+          reserved
+        })
+        jobs.push({ id: item.id, src: item.path, dst, date: item.date, name: item.name })
+        await fsp.mkdir(path.dirname(dst), { recursive: true })
+      }
+    } catch (err) {
+      return { ok: false, error: (err as Error).message }
+    }
+
+    compressAbort = new AbortController()
+    const total = jobs.length
+    let ok = 0
+    let fail = 0
+    let stopped = false
+    const outputDirs = new Set<string>()
+    const errors: string[] = []
+    let firstOutput = ''
+    const controller = compressAbort
+
+    void (async () => {
+      for (let i = 0; i < jobs.length; i++) {
+        const job = jobs[i]
+        if (controller.signal.aborted) {
+          stopped = true
+          break
+        }
+        const startEvent: CompressProgressEvent = {
+          itemId: job.id,
+          percent: 0,
+          overallPercent: Math.round((i / total) * 1000) / 10,
+          index: i + 1,
+          total,
+          phase: 'start',
+          name: job.name
+        }
+        send(IPC.compressProgress, startEvent)
+        const result = await compressFile({
+          src: job.src,
+          dst: job.dst,
+          params,
+          dateMs: job.date,
+          signal: controller.signal,
+          tools: context.tools,
+          fileTimes,
+          onProgress: (pct) => {
+            send(IPC.compressProgress, {
+              itemId: job.id,
+              percent: pct,
+              overallPercent: Math.round(((i + pct / 100) / total) * 1000) / 10,
+              index: i + 1,
+              total,
+              phase: 'progress',
+              name: job.name
+            } satisfies CompressProgressEvent)
+          }
+        })
+        if (result.ok) {
+          ok += 1
+          firstOutput ||= result.dst
+          outputDirs.add(path.dirname(result.dst))
+        } else {
+          fail += 1
+          if (result.error && result.error !== '已停止') errors.push(`${job.name}：${result.error}`)
+        }
+        send(IPC.compressProgress, {
+          itemId: job.id,
+          percent: result.ok ? 100 : 0,
+          overallPercent: Math.round(((i + 1) / total) * 1000) / 10,
+          index: i + 1,
+          total,
+          phase: controller.signal.aborted ? 'stopped' : result.ok ? 'done' : 'error',
+          name: job.name,
+          beforeSize: result.beforeSize,
+          afterSize: result.afterSize,
+          error: result.error
+        } satisfies CompressProgressEvent)
+        if (controller.signal.aborted) {
+          stopped = true
+          break
+        }
+      }
+      compressAbort = null
+      const finished: CompressFinishedPayload = {
+        ok,
+        fail,
+        stopped,
+        total,
+        outputDirs: [...outputDirs],
+        firstOutput,
+        errors
+      }
+      if (!stopped && payload.settings.openFolder && firstOutput) {
+        try {
+          shell.showItemInFolder(firstOutput)
+        } catch {
+          try {
+            await shell.openPath(path.dirname(firstOutput))
+          } catch {
+            /* ignore */
+          }
+        }
+      }
+      send(IPC.compressFinished, finished)
+    })()
+
+    return { ok: true, total }
+  })
+
+  ipcMain.handle(IPC.stopCompress, async () => {
+    compressAbort?.abort()
+    return undefined
+  })
+
+  ipcMain.handle(IPC.scanRecovery, async (_event, request: RecoveryScanRequest): Promise<RecoveryScanResult> => {
+    if (recoveryAbort) return { items: [], skippedLrf: 0, error: '已有恢复任务正在运行' }
+    try {
+      if (request.mode === 'A') {
+        const valid: string[] = []
+        let skippedLrf = 0
+        for (const p of request.paths) {
+          const ext = path.extname(p).toLowerCase()
+          if (ext === '.lrf') skippedLrf += 1
+          else if (RECOVER_EXTS.has(ext)) valid.push(p)
+        }
+        const items = await mapLimit(valid, 3, (p) =>
+          analyzeModeAFile({
+            filePath: p,
+            preferFilenameIfEqual: request.preferFilename !== false,
+            tools: context.tools
+          })
+        )
+        return { items, skippedLrf }
+      }
+      if (!request.sourceDir || !request.outputDir) {
+        return { items: [], skippedLrf: 0, error: '模式 B 需要同时选择原片目录与成品目录' }
+      }
+      const items = await scanModeB({
+        originalDir: request.sourceDir,
+        outputDir: request.outputDir,
+        recursive: request.recursive !== false,
+        tools: context.tools
+      })
+      return { items, skippedLrf: 0 }
+    } catch (err) {
+      return { items: [], skippedLrf: 0, error: (err as Error).message }
+    }
+  })
+
+  ipcMain.handle(IPC.startRecovery, async (_event, items: RecoveryItem[], mode: 'A' | 'B'): Promise<StartRecoveryResult> => {
+    if (recoveryAbort) return { ok: false, error: '已有恢复任务正在运行' }
+    if (!items.length) return { ok: false, error: '没有可恢复的条目' }
+    if (!context.ffmpeg.ready && items.some((item) => item.needsRemux || item.action === 'remux')) {
+      return { ok: false, error: context.ffmpeg.message }
+    }
+    recoveryAbort = new AbortController()
+    const controller = recoveryAbort
+    const total = items.length
+    let ok = 0
+    let fail = 0
+    let stopped = false
+    const errors: string[] = []
+
+    void (async () => {
+      for (let i = 0; i < items.length; i++) {
+        const item = items[i]
+        if (controller.signal.aborted) {
+          stopped = true
+          break
+        }
+        send(IPC.recoveryProgress, {
+          itemId: item.id,
+          percent: 0,
+          overallPercent: Math.round((i / total) * 1000) / 10,
+          index: i + 1,
+          total,
+          phase: 'start',
+          name: item.display || path.basename(item.path)
+        } satisfies RecoveryProgressEvent)
+        const result =
+          mode === 'A'
+            ? await recoverAItem(item, {
+                signal: controller.signal,
+                tools: context.tools,
+                fileTimes,
+                onProgress: (pct) =>
+                  send(IPC.recoveryProgress, {
+                    itemId: item.id,
+                    percent: pct,
+                    overallPercent: Math.round(((i + pct / 100) / total) * 1000) / 10,
+                    index: i + 1,
+                    total,
+                    phase: 'progress',
+                    name: item.display || path.basename(item.path)
+                  } satisfies RecoveryProgressEvent)
+              })
+            : await recoverBItem(item, {
+                signal: controller.signal,
+                tools: context.tools,
+                fileTimes,
+                onProgress: (pct) =>
+                  send(IPC.recoveryProgress, {
+                    itemId: item.id,
+                    percent: pct,
+                    overallPercent: Math.round(((i + pct / 100) / total) * 1000) / 10,
+                    index: i + 1,
+                    total,
+                    phase: 'progress',
+                    name: item.display || path.basename(item.path)
+                  } satisfies RecoveryProgressEvent)
+              })
+        if (result.ok) ok += 1
+        else {
+          fail += 1
+          if (result.error && result.error !== '已停止') {
+            errors.push(`${item.display || path.basename(item.path)}：${result.error}`)
+          }
+        }
+        send(IPC.recoveryProgress, {
+          itemId: item.id,
+          percent: result.ok ? 100 : 0,
+          overallPercent: Math.round(((i + 1) / total) * 1000) / 10,
+          index: i + 1,
+          total,
+          phase: controller.signal.aborted ? 'stopped' : result.ok ? 'done' : 'error',
+          name: item.display || path.basename(item.path),
+          remuxed: result.remuxed,
+          elapsed: result.elapsed,
+          error: result.error
+        } satisfies RecoveryProgressEvent)
+        if (controller.signal.aborted) {
+          stopped = true
+          break
+        }
+      }
+      recoveryAbort = null
+      send(IPC.recoveryFinished, {
+        ok,
+        fail,
+        stopped,
+        total,
+        errors
+      } satisfies RecoveryFinishedPayload)
+    })()
+
+    return { ok: true, total }
+  })
+
+  ipcMain.handle(IPC.stopRecovery, async () => {
+    recoveryAbort?.abort()
+    return undefined
+  })
+
+  ipcMain.handle(IPC.listSources, async (_event, dir: string, recursive: boolean): Promise<SourceCandidate[]> => {
+    const files = iterVideoFiles(dir, recursive, RECOVER_EXTS)
+    return mapLimit(files, 4, async (filePath) => {
+      try {
+        const probe = await probeMedia(filePath, context.tools)
+        const info = strictSourceDate(probe, filePath)
+        return {
+          path: filePath,
+          name: path.basename(filePath),
+          date: info?.epochMs ?? null,
+          dateSource: info?.source ?? '无可用时间'
+        }
+      } catch {
+        return {
+          path: filePath,
+          name: path.basename(filePath),
+          date: null,
+          dateSource: '探测失败'
+        }
+      }
+    })
+  })
+
+  ipcMain.handle(IPC.openOutput, async (_event, request: OpenFolderRequest) => {
+    if (request.revealPath && fs.existsSync(request.revealPath)) {
+      shell.showItemInFolder(request.revealPath)
+      return
+    }
+    if (request.dir && fs.existsSync(request.dir)) await shell.openPath(request.dir)
+  })
+
+  ipcMain.handle(IPC.revealPath, async (_event, filePath: string) => {
+    if (fs.existsSync(filePath)) shell.showItemInFolder(filePath)
+  })
+
+  ipcMain.handle(IPC.setManualDate, async () => undefined)
+  ipcMain.handle(IPC.pickSource, async () => undefined)
+}
+
+export function abortAllJobs(): void {
+  compressAbort?.abort()
+  recoveryAbort?.abort()
+}
+
+export function getFfmpegStatus(): FfmpegStatus | null {
+  return ctx?.ffmpeg ?? null
+}
+
+export function formatDateForDisplay(dateMs: number | null): string {
+  return dateMs == null ? '—' : formatShanghai(dateMs)
+}

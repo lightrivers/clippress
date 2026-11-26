@@ -1,0 +1,224 @@
+name: Release
+
+# 触发方式：
+#   1) push tag（v1.0.0 这种）→ 测试 + 三平台打包 + 发布 GitHub Release
+#   2) 手动 workflow_dispatch → 只跑测试和打包，产物留在 Actions Artifacts
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+# 同一 tag 的发布会串行执行，避免重复上传资产
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  NODE_VERSION: '24'
+  # 全流程不签名；mac 侧 identity: null 再兜一层
+  CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+
+jobs:
+  # ------------------------------------------------------------ 测试（所有构建的前置）
+  test:
+    name: Test
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run unit tests
+        run: npm test
+
+  # ------------------------------------------------------------ Windows x64
+  build-win:
+    name: Build Windows x64
+    needs: test
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Re-run tests on Windows
+        run: npm test
+
+      - name: Generate icons
+        run: node scripts/generate-icons.mjs
+
+      - name: Prepare bundled FFmpeg (win32)
+        run: node scripts/prepare-ffmpeg.mjs --platform win32
+
+      - name: Compile (electron-vite)
+        run: npm run build
+
+      - name: Package (NSIS + portable)
+        run: npx electron-builder --win --x64 --publish never
+
+      - name: Upload Windows artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: clippress-win-x64
+          path: release/**/*.exe
+          if-no-files-found: error
+          retention-days: 14
+
+  # ------------------------------------------------------------ macOS Apple Silicon
+  build-mac-arm:
+    name: Build macOS arm64
+    needs: test
+    runs-on: macos-15
+    timeout-minutes: 60
+    env:
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Re-run tests on macOS
+        run: npm test
+
+      - name: Generate icons
+        run: node scripts/generate-icons.mjs
+
+      - name: Prepare bundled FFmpeg (darwin-arm64)
+        run: node scripts/prepare-ffmpeg.mjs --platform darwin-arm64
+
+      - name: Compile (electron-vite)
+        run: npm run build
+
+      - name: Package (dmg arm64, unsigned)
+        run: npx electron-builder --mac dmg --arm64 --publish never
+
+      - name: Upload macOS arm64 artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: clippress-mac-arm64
+          path: release/**/*.dmg
+          if-no-files-found: error
+          retention-days: 14
+
+  # ------------------------------------------------------------ macOS Intel
+  # 注意：GitHub Actions 已退役 macos-13 / macos-14 镜像，Intel 只能用 macos-15-intel
+  build-mac-intel:
+    name: Build macOS x64
+    needs: test
+    runs-on: macos-15-intel
+    timeout-minutes: 60
+    env:
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Re-run tests on macOS (Intel)
+        run: npm test
+
+      - name: Generate icons
+        run: node scripts/generate-icons.mjs
+
+      - name: Prepare bundled FFmpeg (darwin-x64)
+        run: node scripts/prepare-ffmpeg.mjs --platform darwin-x64
+
+      - name: Compile (electron-vite)
+        run: npm run build
+
+      - name: Package (dmg x64, unsigned)
+        run: npx electron-builder --mac dmg --x64 --publish never
+
+      - name: Upload macOS x64 artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: clippress-mac-x64
+          path: release/**/*.dmg
+          if-no-files-found: error
+          retention-days: 14
+
+  # ------------------------------------------------------------ 发布（仅 tag 触发）
+  release:
+    name: Publish GitHub Release
+    needs: [build-win, build-mac-arm, build-mac-intel]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Download all build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release
+          merge-multiple: true
+
+      - name: List collected installers
+        run: find release -type f -printf '%p  %s bytes\n' | sort
+
+      - name: Create / update GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          # 收集所有 exe / dmg；glob 支持 release/ 下的版本子目录
+          files: |
+            release/**/*.exe
+            release/**/*.dmg
+          # body 会被 prepend 到自动生成的 release notes 前面
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+          body: |
+            ## ClipPress · 轻压影匣
+
+            Windows：`ClipPress-Setup-<version>-x64.exe`（向导安装，可自定义目录 + 桌面快捷方式）或 `ClipPress-Portable-<version>-x64.exe`（免安装）。
+
+            macOS：`ClipPress-<version>-arm64.dmg`（Apple Silicon）/ `ClipPress-<version>-x64.dmg`（Intel）。
+
+            ### macOS 未签名提示（重要）
+
+            本项目暂未购买 Apple 开发者证书，dmg 内 App 未签名、未公证。首次打开若提示
+            「无法打开“ClipPress”，因为 Apple 无法验证此 App 是否包含恶意软件」：
+
+            1. 在「访达 → 应用程序」里**右键点 ClipPress → 打开**，弹窗里再点一次「打开」；
+            2. 或者终端执行一键放行：
+               ```bash
+               xattr -cr /Applications/ClipPress.app
+               ```
+               之后正常双击即可。
+
+            ### 关于内置 FFmpeg
+
+            安装包内已内置 GPL 版 ffmpeg/ffprobe（含 libx265 10bit），无需另装。对应源码见
+            [FFmpeg](https://ffmpeg.org/download.html) 与 [BtbN/FFmpeg-Builds](https://github.com/BtbN/FFmpeg-Builds)、
+            [martin-riedl FFmpeg builds](https://ffmpeg.martin-riedl.de/)。
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

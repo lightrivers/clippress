@@ -1,0 +1,378 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta
+    http-equiv="Content-Security-Policy"
+    content="default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'"
+  />
+  <title>ClipPress · 轻压影匣</title>
+  <link rel="stylesheet" href="./styles/atelier.css" />
+</head>
+<body>
+  <div class="app-shell" id="desktop-window">
+    <header class="topbar">
+      <div class="brand-area">
+        <div class="brand-seal" aria-hidden="true">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <rect x="3" y="5" width="18" height="14" rx="2" />
+            <path d="M8 12h8M12 8v8" />
+          </svg>
+        </div>
+        <div class="brand-text">
+          <strong>ClipPress · 轻压影匣</strong>
+          <span>视频瘦身与拍摄日期修复</span>
+        </div>
+      </div>
+
+      <div class="pill-nav" role="tablist">
+        <button type="button" class="is-active" data-tab="compress" role="tab">批量压制与分享</button>
+        <button type="button" data-tab="recovery" role="tab">拍摄日期恢复</button>
+      </div>
+
+      <div class="top-right">
+        <button type="button" class="status-pill" id="b-ffmpeg-status" title="ffmpeg 状态">
+          <span class="status-dot"></span><span class="status-text">检测中…</span>
+        </button>
+        <button type="button" class="btn-soft" id="b-open-guide">使用指南</button>
+      </div>
+    </header>
+
+    <div class="window-main">
+      <!-- Tab 1 -->
+      <div class="view-panel is-active" id="panel-compress">
+        <div class="story-presets" id="b-preset-cards"></div>
+
+        <div class="capsule-bar">
+          <div class="capsule-left">
+            <span class="capsule-tag" id="b-cur-tag">当前配置</span>
+            <span id="b-summary-text" class="capsule-summary mono"></span>
+            <span class="tip-term" data-tip="output_mode" style="font-size: 11.5px; flex-shrink: 0;">原片零覆盖<i class="tip-i">i</i></span>
+          </div>
+          <div class="capsule-right">
+            <button type="button" class="help-q" data-popover="why_10bit" title="为什么 10bit 不比 8bit 大？">?</button>
+            <button type="button" class="help-q" data-popover="why_half_fps" title="为什么选 25fps 不选 30fps？">?</button>
+            <button type="button" class="help-q" data-popover="why_anti_reencode" title="防误二压保护原理">?</button>
+            <button type="button" class="help-q" data-popover="what_is_3layer_time" title="什么是三层日期对齐？">?</button>
+            <button type="button" class="help-q" data-popover="what_is_faststart" title="无损整理到底整理了什么？">?</button>
+            <button type="button" class="btn-soft" id="b-open-drawer" data-tip="inspector_toggle">微调参数 ⚙</button>
+          </div>
+        </div>
+
+        <div class="atelier-zone" id="b-compress-drop">
+          <div class="zone-toolbar">
+            <div class="zone-left">
+              <button type="button" class="btn-soft" id="b-add-files" data-tip="dropzone">+ 选择视频</button>
+              <button type="button" class="btn-soft" id="b-add-folder">+ 选择文件夹</button>
+              <label class="inline-chk">
+                <input type="checkbox" id="b-include-subdir" checked />
+                <span>包含子目录</span>
+              </label>
+              <button type="button" class="btn-soft" id="b-clear-queue">清空</button>
+              <span id="b-queue-count" class="count-note"></span>
+            </div>
+            <div class="zone-right">
+              <button type="button" class="btn-soft" id="b-check-all">全选</button>
+              <button type="button" class="btn-soft" id="b-uncheck-all">全不选</button>
+            </div>
+          </div>
+
+          <div class="warm-empty" id="b-empty-state">
+            <div class="warm-empty-illus">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                <polyline points="17 8 12 3 7 8" />
+                <line x1="12" y1="3" x2="12" y2="15" />
+              </svg>
+            </div>
+            <h3>把视频拖到这里，剩下的交给轻压影匣</h3>
+            <p>支持直接拖入 Action 5 Pro 文件夹或 Mac 裁剪好的片段，会自动忽略没用的 <strong>.LRF</strong> 缓存，并预估瘦身后体积。你的原片始终只读安全。</p>
+            <div style="display: flex; gap: 8px; margin-top: 2px">
+              <button type="button" class="btn-forest" id="b-empty-pick">从电脑选视频</button>
+              <button type="button" class="btn-soft" id="b-empty-folder">选择整个文件夹</button>
+            </div>
+          </div>
+
+          <div class="card-queue" id="b-card-list"></div>
+        </div>
+      </div>
+
+      <!-- Tab 2 -->
+      <div class="view-panel" id="panel-recovery">
+        <div class="capsule-bar">
+          <div style="display: flex; gap: 7px; flex-wrap: wrap">
+            <button type="button" class="btn-soft is-mode-active" id="b-mode-a" data-tip="mode_a">A. 免原片自我恢复</button>
+            <button type="button" class="btn-soft" id="b-mode-b" data-tip="mode_b">B. 双栏原片配对（Mimo 洗白专用）</button>
+          </div>
+          <div style="display: flex; align-items: center; gap: 7px">
+            <span style="font-size: 11.5px; color: var(--text-secondary)">三层拍摄日期说明</span>
+            <button type="button" class="help-q" data-popover="what_is_3layer_time">?</button>
+          </div>
+        </div>
+
+        <div id="b-pane-a" class="atelier-zone recovery-zone">
+          <div class="zone-toolbar">
+            <div class="zone-left">
+              <label class="inline-chk">
+                <input type="checkbox" id="b-prefer-fn" checked />
+                <span class="tip-term" data-tip="prefer_filename">内部时间=系统时间时优先文件名<i class="tip-i">i</i></span>
+              </label>
+              <span style="font-size: 11px; color: var(--text-muted)">单栏投递成品，优先读内部头；只在必要时无损重封装。</span>
+            </div>
+            <div class="zone-right">
+              <button type="button" class="btn-soft" id="b-a-pick">+ 选择成品</button>
+              <button type="button" class="btn-soft" id="b-a-manual" data-tip="manual_date">手动指定日期</button>
+              <button type="button" class="btn-forest" id="b-a-run" style="padding: 5px 14px; font-size: 12px">开始恢复日期</button>
+            </div>
+          </div>
+            <div class="warm-empty is-visible" id="b-a-empty">
+              <div class="warm-empty-illus">
+                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                  <circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" />
+                </svg>
+              </div>
+              <h3>把日期丢失的成品拖进来</h3>
+              <p>适合 Mac 空格键修剪、Shutter Encoder 剪辑后仅系统日期变成当天的文件。内部头完好时，0.01 秒直接同步系统时间。</p>
+            </div>
+          <div class="card-queue" id="b-a-list"></div>
+        </div>
+
+        <div id="b-pane-b" class="atelier-zone recovery-zone" style="display: none">
+          <div class="dual-box">
+            <div class="well-paper is-safe well-drop" id="b-well-src" data-well="source">
+              <div class="well-head">
+                <strong>左侧：SD 卡原片</strong>
+                <span class="layer-pill ok"><span class="tip-term" data-tip="readonly_badge" style="color: var(--green); border-bottom-color: rgba(31, 122, 84, 0.5)">严格只读<i class="tip-i">i</i></span></span>
+              </div>
+              <div class="well-path mono" id="b-src-dir">把原片文件夹拖到这里，或点「浏览…」</div>
+              <div class="well-actions">
+                <button type="button" class="btn-soft" id="b-b-src-browse">浏览原片…</button>
+                <button type="button" class="btn-soft" id="b-b-src" data-tip="manual_source">手动指定原片</button>
+              </div>
+            </div>
+            <div class="well-arrow">→</div>
+            <div class="well-paper well-drop" id="b-well-out" data-well="output">
+              <div class="well-head">
+                <strong>右侧：Mimo 导出成品</strong>
+                <span class="layer-pill mismatch">先校验后原子替换</span>
+              </div>
+              <div class="well-path mono" id="b-out-dir">把成品文件夹拖到这里，或点「浏览…」</div>
+              <div class="well-actions">
+                <button type="button" class="btn-soft" id="b-b-out-browse">浏览成品…</button>
+                <button type="button" class="btn-soft" id="b-b-date" data-tip="manual_date">手动指定日期</button>
+              </div>
+            </div>
+          </div>
+          <div class="zone-toolbar">
+            <div class="zone-left">
+              <label class="inline-chk">
+                <input type="checkbox" id="b-b-recursive" checked />
+                <span>包含子目录</span>
+              </label>
+              <span id="b-b-count" class="count-note">等待选择左右文件夹</span>
+            </div>
+            <div class="zone-right">
+              <button type="button" class="btn-forest" id="b-b-run" style="padding: 5px 14px; font-size: 12px">开始配对恢复</button>
+            </div>
+          </div>
+            <div class="warm-empty is-visible" id="b-b-empty">
+              <div class="warm-empty-illus">
+                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                  <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
+                  <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
+                </svg>
+              </div>
+              <h3>左边放原片，右边放成品</h3>
+              <p>按「完全同名 → 去 _D 主干前缀 → 日期+序号」自动配对。一对多冲突会标黄并默认取消勾选，原片永不写改删。</p>
+            </div>
+          <div class="card-queue" id="b-b-list"></div>
+        </div>
+      </div>
+    </div>
+
+    <footer class="window-dock">
+      <div class="dock-left" id="b-dock-tab1">
+        <button type="button" class="btn-forest" id="b-start-btn" data-tip="start_compress">开始批量处理</button>
+        <button type="button" class="btn-soft" id="b-stop-btn" disabled>停止</button>
+        <label class="dock-open-chk">
+          <input type="checkbox" id="b-open-folder" checked />
+          <span class="tip-term" data-tip="open_output">完成后打开输出文件夹<i class="tip-i">i</i></span>
+        </label>
+      </div>
+      <div class="dock-left" id="b-dock-tab2" style="display: none">
+        <span class="layer-pill ok">安全线：原片只读 · 原子替换</span>
+        <button type="button" class="btn-soft" id="b-stop-recover" disabled>停止</button>
+      </div>
+      <div class="dock-prog">
+        <div class="dock-prog-top">
+          <span id="b-run-label">就绪 · 原片绝不覆盖</span>
+          <span class="mono" id="b-run-stat" style="flex-shrink: 0">0 / 0</span>
+        </div>
+        <div class="dock-track"><div class="dock-fill" id="b-run-bar"></div></div>
+      </div>
+    </footer>
+
+    <!-- 高级参数抽屉 -->
+    <div class="drawer-backdrop" id="b-drawer-mask"></div>
+    <aside class="paper-drawer" id="b-drawer">
+      <div class="drawer-head">
+        <strong>高级参数手账</strong>
+        <button type="button" class="btn-soft" id="b-close-drawer" style="padding: 3px 10px">收起 ✕</button>
+      </div>
+      <div class="drawer-tip-banner">带虚线下划线和 ⓘ 的项目，鼠标悬停可看大白话说明；点 ? 查看原理解析</div>
+      <div class="drawer-body">
+        <div class="drawer-group">
+          <div class="drawer-label">
+            <span class="tip-term" data-tip="encoder">编码器<i class="tip-i">i</i></span>
+            <button type="button" class="help-q" data-popover="what_is_faststart">?</button>
+          </div>
+          <select class="w-ctl" id="bw-encoder"></select>
+        </div>
+        <div class="drawer-group" id="bw-box-depth">
+          <div class="drawer-label">
+            <span class="tip-term" data-tip="bit_depth">色深<i class="tip-i">i</i></span>
+            <button type="button" class="help-q" data-popover="why_10bit">?</button>
+          </div>
+          <select class="w-ctl" id="bw-bitdepth"></select>
+        </div>
+        <div class="drawer-group" id="bw-box-q">
+          <div class="drawer-label">
+            <span class="tip-term" data-tip="crf">恒定质量 CRF<i class="tip-i">i</i></span>
+            <strong class="mono" id="bw-crf-num" style="color: var(--accent)">28</strong>
+          </div>
+          <input type="range" id="bw-crf" min="15" max="36" step="1" style="accent-color: var(--accent)" />
+          <label class="inline-chk">
+            <input type="checkbox" id="bw-maxrate-en" />
+            <span class="tip-term" data-tip="maxrate">限制峰值码率 (Mbps)<i class="tip-i">i</i></span>
+          </label>
+          <input type="number" class="w-ctl" id="bw-maxrate" min="0.5" max="200" step="0.5" />
+        </div>
+        <div class="drawer-group" id="bw-box-motion">
+          <div class="drawer-label">
+            <span class="tip-term" data-tip="fps">帧率 / 分辨率 / 速度<i class="tip-i">i</i></span>
+            <button type="button" class="help-q" data-popover="why_half_fps">?</button>
+          </div>
+          <select class="w-ctl" id="bw-fps"></select>
+          <select class="w-ctl" id="bw-res"></select>
+          <select class="w-ctl" id="bw-speed"></select>
+        </div>
+        <div class="drawer-group">
+          <div class="drawer-label">
+            <span>音频 &amp; <span class="tip-term" data-tip="output_mode">输出位置与防覆盖<i class="tip-i">i</i></span></span>
+          </div>
+          <select class="w-ctl" id="bw-audio"></select>
+          <select class="w-ctl" id="bw-outmode">
+            <option value="source">源视频旁建子目录</option>
+            <option value="custom">统一输出到自定义文件夹</option>
+          </select>
+          <div id="bw-custom-row" style="display: none; gap: 6px">
+            <input type="text" class="w-ctl mono" id="bw-custom-dir" placeholder="选择统一输出文件夹" readonly />
+            <button type="button" class="btn-soft" id="bw-custom-browse" style="justify-content: center">浏览…</button>
+          </div>
+          <input type="text" class="w-ctl mono" id="bw-subdir" placeholder="输出子目录（如 _output）" />
+          <input type="text" class="w-ctl mono" id="bw-suffix" placeholder="后缀（如 _REC，可留空）" />
+        </div>
+        <div class="drawer-group">
+          <div class="drawer-label"><span>保护开关</span><button type="button" class="help-q" data-popover="why_anti_reencode">?</button></div>
+          <label class="inline-chk">
+            <input type="checkbox" id="bw-meta" />
+            <span class="tip-term" data-tip="preserve_meta">三层拍摄日期全保留<i class="tip-i">i</i></span>
+          </label>
+          <label class="inline-chk">
+            <input type="checkbox" id="bw-anti" />
+            <span class="tip-term" data-tip="anti_reencode">防误二压保护<i class="tip-i">i</i></span>
+          </label>
+        </div>
+      </div>
+      <div class="drawer-foot">
+        <button type="button" class="btn-soft" id="bw-save">保存为预设</button>
+        <button type="button" class="btn-soft" id="bw-reset">恢复默认</button>
+      </div>
+    </aside>
+
+    <!-- 使用指南 -->
+    <div class="modal-mask" id="b-modal-guide">
+      <div class="modal-box is-wide">
+        <div class="modal-head"><h3>Action 5 Pro 日常四步极简指南</h3><button type="button" class="btn-soft" data-bclose="b-modal-guide">关闭</button></div>
+        <div class="modal-body"><div class="guide-cards" id="b-guide-cards"></div></div>
+      </div>
+    </div>
+
+    <!-- 手动指定拍摄日期 -->
+    <div class="modal-mask" id="b-modal-date">
+      <div class="modal-box">
+        <div class="modal-head">
+          <h3>手动指定拍摄日期（防呆固定格式）</h3>
+          <button type="button" class="btn-soft" data-bclose="b-modal-date">取消</button>
+        </div>
+        <div class="modal-body">
+          <div style="font-size: 12px; color: var(--text-secondary)">成品文件：<strong class="mono" id="b-date-fname"></strong></div>
+
+          <div class="dp-toolbar">
+            <div style="display: flex; gap: 6px">
+              <button type="button" class="btn-soft" id="b-dp-prev">沿用上一条日期</button>
+              <button type="button" class="btn-soft" id="b-dp-now">设为当前时间</button>
+            </div>
+            <span class="dp-tz-badge">UTC+08:00 北京时间（自动换算）</span>
+          </div>
+
+          <div class="dp-fixed-grid">
+            <div>
+              <label class="dp-field-label" for="b-dp-date">拍摄日期（年 / 月 / 日）</label>
+              <input type="date" class="w-ctl mono" id="b-dp-date" min="2000-01-01" max="2099-12-31" />
+            </div>
+            <div>
+              <label class="dp-field-label">拍摄时间（时 : 分 : 秒）</label>
+              <div class="dp-time-row">
+                <select id="b-dp-hh" aria-label="小时"></select><span>:</span>
+                <select id="b-dp-mm" aria-label="分钟"></select><span>:</span>
+                <select id="b-dp-ss" aria-label="秒"></select>
+              </div>
+            </div>
+          </div>
+
+          <div class="dp-smart-box">
+            <label class="dp-field-label" for="b-dp-smart" style="margin: 0">快捷粘贴识别（自动转入上方固定选择器）</label>
+            <div class="dp-smart-row">
+              <input type="text" class="w-ctl mono" id="b-dp-smart" placeholder="也可直接粘贴如 20261124_163910 或大疆文件名自动识别…" />
+              <button type="button" class="btn-soft" id="b-dp-parse">识别填入</button>
+            </div>
+            <div class="dp-smart-msg" id="b-dp-smart-msg"></div>
+          </div>
+
+          <div class="dp-warn-bar" id="b-dp-warn"></div>
+
+          <div class="dp-preview">
+            <strong style="color: var(--accent); font-size: 11.5px; margin-bottom: 2px">即将写入的三层时间预览：</strong>
+            <div class="dp-prev-line"><span>1. 容器 UTC 头 (creation_time)</span><span class="mono" id="b-prev-utc">—</span></div>
+            <div class="dp-prev-line"><span>2. 苹果/群晖时区 (+08:00)</span><span class="mono" id="b-prev-apple">—</span></div>
+            <div class="dp-prev-line"><span>3. 系统创建 / 修改时间</span><span class="mono" id="b-prev-local">—</span></div>
+          </div>
+        </div>
+        <div class="modal-foot">
+          <button type="button" class="btn-soft" data-bclose="b-modal-date">取消</button>
+          <button type="button" class="btn-forest" id="b-date-ok" style="padding: 6px 18px">确认写入三层日期</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 手动指定原片 -->
+    <div class="modal-mask" id="b-modal-src">
+      <div class="modal-box">
+        <div class="modal-head"><h3>选择左侧只读原片</h3><button type="button" class="btn-soft" data-bclose="b-modal-src">取消</button></div>
+        <div class="modal-body">
+          <div style="font-size: 12px; color: var(--text-secondary)">成品：<strong class="mono" id="b-src-fname"></strong></div>
+          <div id="b-src-list" class="source-list"></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="rk-tooltip" id="rk-global-tooltip" role="tooltip"></div>
+    <div class="rk-popover" id="rk-global-popover"></div>
+    <div class="toast-wrap" id="b-toasts"></div>
+  </div>
+  <script type="module" src="./main.ts"></script>
+</body>
+</html>
+

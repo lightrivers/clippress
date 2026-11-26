@@ -1,0 +1,38 @@
+# dependencies / build output
+node_modules/
+dist/
+out/
+release/
+release-*/
+build/output/
+*.tsbuildinfo
+
+# bundled binaries prepared on demand (never committed)
+resources/bin/
+resources/bin/**
+
+# package artifacts
+*.exe
+*.dmg
+*.zip
+*.pkg
+*.app
+*.blockmap
+latest*.yml
+builder-debug.yml
+
+# logs & caches
+*.log
+npm-debug.log*
+.vite/
+.vitest/
+coverage/
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# local test material
+selftest-out/
+*.tmp.mp4
+
+out-types/

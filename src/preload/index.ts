@@ -1,0 +1,68 @@
+import { contextBridge, ipcRenderer, webUtils } from 'electron'
+import type { ClipPressApi } from '../shared/api'
+import { IPC } from '../shared/ipc'
+import type {
+  AppSettings,
+  CompressFinishedPayload,
+  CompressProgressEvent,
+  CompressStartPayload,
+  OpenFolderRequest,
+  Preset,
+  RecoveryFinishedPayload,
+  RecoveryItem,
+  RecoveryProgressEvent,
+  RecoveryScanRequest,
+  RecoveryScanResult,
+  ScanResult,
+  SourceCandidate
+} from '../shared/types'
+
+const api: ClipPressApi = {
+  getStartupState: () => ipcRenderer.invoke(IPC.startup),
+  chooseFiles: () => ipcRenderer.invoke(IPC.chooseFiles),
+  chooseFolder: () => ipcRenderer.invoke(IPC.chooseFolder),
+  scanPaths: (paths: string[], recursive: boolean): Promise<ScanResult> =>
+    ipcRenderer.invoke(IPC.scanPaths, paths, recursive),
+  probeFiles: (paths: string[]) => ipcRenderer.invoke(IPC.probeFiles, paths),
+  getPathForFile: (file: File) => webUtils.getPathForFile(file),
+  saveSettings: (settings: Partial<AppSettings>) =>
+    ipcRenderer.invoke(IPC.saveSettings, settings),
+  savePresets: (presets: Preset[]) => ipcRenderer.invoke(IPC.savePreset, presets),
+  resetPresets: () => ipcRenderer.invoke(IPC.resetPresets),
+  startCompress: (payload: CompressStartPayload) =>
+    ipcRenderer.invoke(IPC.startCompress, payload),
+  stopCompress: () => ipcRenderer.invoke(IPC.stopCompress),
+  onCompressProgress: (cb: (event: CompressProgressEvent) => void) => {
+    const listener = (_: unknown, event: CompressProgressEvent): void => cb(event)
+    ipcRenderer.on(IPC.compressProgress, listener)
+    return () => ipcRenderer.removeListener(IPC.compressProgress, listener)
+  },
+  onCompressFinished: (cb: (event: CompressFinishedPayload) => void) => {
+    const listener = (_: unknown, event: CompressFinishedPayload): void => cb(event)
+    ipcRenderer.on(IPC.compressFinished, listener)
+    return () => ipcRenderer.removeListener(IPC.compressFinished, listener)
+  },
+  scanRecovery: (request: RecoveryScanRequest): Promise<RecoveryScanResult> =>
+    ipcRenderer.invoke(IPC.scanRecovery, request),
+  startRecovery: (items: RecoveryItem[], mode: 'A' | 'B') =>
+    ipcRenderer.invoke(IPC.startRecovery, items, mode),
+  stopRecovery: () => ipcRenderer.invoke(IPC.stopRecovery),
+  onRecoveryProgress: (cb: (event: RecoveryProgressEvent) => void) => {
+    const listener = (_: unknown, event: RecoveryProgressEvent): void => cb(event)
+    ipcRenderer.on(IPC.recoveryProgress, listener)
+    return () => ipcRenderer.removeListener(IPC.recoveryProgress, listener)
+  },
+  onRecoveryFinished: (cb: (event: RecoveryFinishedPayload) => void) => {
+    const listener = (_: unknown, event: RecoveryFinishedPayload): void => cb(event)
+    ipcRenderer.on(IPC.recoveryFinished, listener)
+    return () => ipcRenderer.removeListener(IPC.recoveryFinished, listener)
+  },
+  listSources: (dir: string, recursive: boolean): Promise<SourceCandidate[]> =>
+    ipcRenderer.invoke(IPC.listSources, dir, recursive),
+  openOutput: (request: OpenFolderRequest) => ipcRenderer.invoke(IPC.openOutput, request),
+  revealPath: (filePath: string) => ipcRenderer.invoke(IPC.revealPath, filePath),
+  getFfmpegStatus: () => ipcRenderer.invoke(IPC.startup).then((s) => s.ffmpeg),
+  getPlatform: () => process.platform
+}
+
+contextBridge.exposeInMainWorld('clippress', api)

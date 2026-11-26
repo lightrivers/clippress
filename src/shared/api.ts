@@ -1,0 +1,46 @@
+import type {
+  AppSettings,
+  CompressFinishedPayload,
+  CompressItem,
+  CompressProgressEvent,
+  CompressStartPayload,
+  FfmpegStatus,
+  OpenFolderRequest,
+  Preset,
+  RecoveryFinishedPayload,
+  RecoveryItem,
+  RecoveryProgressEvent,
+  RecoveryScanRequest,
+  RecoveryScanResult,
+  ScanResult,
+  SourceCandidate,
+  StartCompressResult,
+  StartRecoveryResult,
+  StartupState
+} from './types'
+
+export interface ClipPressApi {
+  getStartupState(): Promise<StartupState>
+  chooseFiles(): Promise<string[]>
+  chooseFolder(): Promise<string | null>
+  scanPaths(paths: string[], recursive: boolean): Promise<ScanResult>
+  probeFiles(paths: string[]): Promise<CompressItem[]>
+  getPathForFile(file: File): string
+  saveSettings(settings: Partial<AppSettings>): Promise<AppSettings>
+  savePresets(presets: Preset[]): Promise<Preset[]>
+  resetPresets(): Promise<Preset[]>
+  startCompress(payload: CompressStartPayload): Promise<StartCompressResult>
+  stopCompress(): Promise<void>
+  onCompressProgress(cb: (event: CompressProgressEvent) => void): () => void
+  onCompressFinished(cb: (event: CompressFinishedPayload) => void): () => void
+  scanRecovery(request: RecoveryScanRequest): Promise<RecoveryScanResult>
+  startRecovery(items: RecoveryItem[], mode: 'A' | 'B'): Promise<StartRecoveryResult>
+  stopRecovery(): Promise<void>
+  onRecoveryProgress(cb: (event: RecoveryProgressEvent) => void): () => void
+  onRecoveryFinished(cb: (event: RecoveryFinishedPayload) => void): () => void
+  listSources(dir: string, recursive: boolean): Promise<SourceCandidate[]>
+  openOutput(request: OpenFolderRequest): Promise<void>
+  revealPath(filePath: string): Promise<void>
+  getFfmpegStatus(): Promise<FfmpegStatus>
+  getPlatform(): string
+}

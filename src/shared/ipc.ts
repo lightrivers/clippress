@@ -1,0 +1,30 @@
+export const IPC = {
+  startup: 'app:startup',
+  chooseFiles: 'dialog:choose-files',
+  chooseFolder: 'dialog:choose-folder',
+  scanPaths: 'files:scan-paths',
+  scanFolders: 'files:scan-folders',
+  probeFiles: 'media:probe-files',
+  getPresets: 'presets:get',
+  savePreset: 'presets:save',
+  resetPresets: 'presets:reset',
+  getSettings: 'settings:get',
+  saveSettings: 'settings:save',
+  startCompress: 'compress:start',
+  stopCompress: 'compress:stop',
+  compressProgress: 'compress:progress',
+  compressFinished: 'compress:finished',
+  scanRecovery: 'recovery:scan',
+  startRecovery: 'recovery:start',
+  stopRecovery: 'recovery:stop',
+  recoveryProgress: 'recovery:progress',
+  recoveryFinished: 'recovery:finished',
+  setManualDate: 'recovery:set-manual-date',
+  pickSource: 'recovery:pick-source',
+  listSources: 'recovery:list-sources',
+  openOutput: 'shell:open-output',
+  revealPath: 'shell:reveal-path',
+  showError: 'app:show-error'
+} as const
+
+export type IpcChannel = (typeof IPC)[keyof typeof IPC]
