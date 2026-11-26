@@ -226,6 +226,8 @@ async function probeToItem(filePath: string): Promise<CompressItem> {
 export function registerIpc(context: Context): void {
   ctx = context
   const win = context.win
+  // macOS 关闭窗口再点 Dock 图标会重新创建窗口；先移除旧 handler 避免重复注册。
+  for (const channel of Object.values(IPC)) ipcMain.removeHandler(channel)
 
   ipcMain.handle(IPC.startup, async () => ({
     presets: context.store.getPresets(),
