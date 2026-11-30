@@ -20,9 +20,9 @@ import { fileTimes } from '../src/main/file-times'
 
 const SRC = 'D:\\DJI\\DJI_001\\DJI_20261124163910_0002_D.MP4'
 const FFMPEG =
-  process.env.CLIPPRESS_FFMPEG || 'D:\\AIWorkSpace\\tools\\opt\\ffmpeg_9.0-essentials\\bin\\ffmpeg.exe'
+  process.env.CLIPPRESS_FFMPEG || 'D:\\AIWorkSpace\\tools\\ffmpeg\\bin\\ffmpeg.exe'
 const FFPROBE =
-  process.env.CLIPPRESS_FFPROBE || 'D:\\AIWorkSpace\\tools\\opt\\ffmpeg_9.0-essentials\\bin\\ffprobe.exe'
+  process.env.CLIPPRESS_FFPROBE || 'D:\\AIWorkSpace\\tools\\ffmpeg\\bin\\ffprobe.exe'
 const BASE =
   process.env.CLIPPRESS_SELFTEST_DIR || 'D:\\AIWorkSpace\\Claude Code\\work\\clippress_selftest\\run'
 const TOOLS = { ffmpeg: FFMPEG, ffprobe: FFPROBE }
