@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest'
 import {
   buildCompressCommand,
   buildRemuxCommand,
+  buildSampleCommand,
+  videoEncodeArgs,
   colorArgs,
   fpsOutputFraction,
   isNon709,
@@ -257,6 +259,48 @@ describe('帧率与缩放', () => {
   it('720p 缩放上限为 1280，绝不放大', () => {
     const cmd = dailyCommand({ resolution: '720p' })
     expect(cmd[cmd.indexOf('-vf') + 1]).toContain('min(1280,iw)')
+  })
+})
+
+describe('抽样试压命令', () => {
+  const params = normalizeParams({ encoder: 'libx265', crf: 30, resolution: '1080p', fps: 'half' })
+  const cmd = buildSampleCommand({
+    src: 'D:\in\a.MP4',
+    out: 'C:\tmp\seg0.hevc',
+    startSec: 12.5,
+    seconds: 3,
+    probe: makeProbe(),
+    params,
+    tools: TOOLS
+  })
+
+  it('视频编码参数与正式压制完全一致', () => {
+    const args = videoEncodeArgs(params, makeProbe())
+    const joined = cmd.join(' ')
+    expect(joined).toContain(args.join(' '))
+  })
+
+  it('输入端快速定位、只压视频、输出裸码流', () => {
+    expect(cmd[cmd.indexOf('-ss') + 1]).toBe('12.500')
+    expect(cmd.indexOf('-ss')).toBeLessThan(cmd.indexOf('-i'))
+    expect(cmd[cmd.indexOf('-t') + 1]).toBe('3.000')
+    expect(cmd).toContain('-an')
+    expect(cmd[cmd.indexOf('-f') + 1]).toBe('hevc')
+    expect(cmd[cmd.length - 1]).toBe('C:\tmp\seg0.hevc')
+  })
+
+  it('x264 输出 h264 裸流，copy 拒绝试压', () => {
+    const x264 = buildSampleCommand({
+      src: 'a.mp4', out: 'o.h264', startSec: 0, seconds: 3, probe: makeProbe(),
+      params: normalizeParams({ encoder: 'libx264' }), tools: TOOLS
+    })
+    expect(x264[x264.indexOf('-f') + 1]).toBe('h264')
+    expect(() =>
+      buildSampleCommand({
+        src: 'a.mp4', out: 'o', startSec: 0, seconds: 3, probe: makeProbe(),
+        params: normalizeParams({ encoder: 'copy' }), tools: TOOLS
+      })
+    ).toThrow()
   })
 })
 

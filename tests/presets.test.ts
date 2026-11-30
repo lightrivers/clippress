@@ -8,6 +8,7 @@ import {
   estimateOutputMB,
   formatParamSummary,
   normalizeParams,
+  outputDimensions,
   reencodeRisk,
   sanitizeSuffix,
   uniqueOutputPath,
@@ -196,7 +197,11 @@ describe('体积预估与摘要', () => {
     isH264: false,
     fps: 50,
     hasTrashStreams: true,
-    durationSec: 54.8
+    durationSec: 54.8,
+    width: 1920,
+    height: 1080,
+    hasAudio: true,
+    audioKbps: 128
   }
 
   it('copy 预估只扣掉废流的一小部分', () => {
@@ -215,6 +220,48 @@ describe('体积预估与摘要', () => {
     const source = estimateOutputMB(item, normalizeParams({ encoder: 'libx265' }))
     const small = estimateOutputMB(item, normalizeParams({ encoder: 'libx265', resolution: '720p' }))
     expect(small).toBeLessThan(source)
+  })
+
+  it('日常预设对 Action 5 Pro 基准样片的公式预估接近实测 88.3MB', () => {
+    const est = estimateOutputMB(item, normalizeParams({ encoder: 'libx265', crf: 28 }))
+    expect(est).toBeGreaterThan(75)
+    expect(est).toBeLessThan(100)
+  })
+
+  it('4K 素材选 1080p 上限时按像素缩放大幅降低预估', () => {
+    const k4 = { ...item, sizeMB: 3432.5, durationSec: 380.8, fps: 59.94, width: 3840, height: 2880, audioKbps: 320 }
+    const source = estimateOutputMB(k4, normalizeParams({ encoder: 'libx265', crf: 30 }))
+    const fhd = estimateOutputMB(k4, normalizeParams({ encoder: 'libx265', crf: 30, resolution: '1080p' }))
+    expect(fhd).toBeLessThan(source * 0.45)
+  })
+
+  it('1080p 素材选 1080p 上限不改变预估（不放大）', () => {
+    const a = estimateOutputMB(item, normalizeParams({ encoder: 'libx265' }))
+    const b = estimateOutputMB(item, normalizeParams({ encoder: 'libx265', resolution: '1080p' }))
+    expect(b).toBe(a)
+  })
+
+  it('音频方式会改变预估：高码率音轨转 AAC 128k 更小，没有音轨时不加音频', () => {
+    const loud = { ...item, audioKbps: 1536 }
+    const copy = estimateOutputMB(loud, normalizeParams({ encoder: 'libx265', audio: 'copy' }))
+    const aac = estimateOutputMB(loud, normalizeParams({ encoder: 'libx265', audio: 'aac128' }))
+    expect(aac).toBeLessThan(copy)
+    const mute = { ...item, hasAudio: false, audioKbps: 0 }
+    const muteCopy = estimateOutputMB(mute, normalizeParams({ encoder: 'libx265', audio: 'copy' }))
+    const muteAac = estimateOutputMB(mute, normalizeParams({ encoder: 'libx265', audio: 'aac192' }))
+    expect(muteAac).toBe(muteCopy)
+  })
+
+  it('编码速度越快体积越大', () => {
+    const fast = estimateOutputMB(item, normalizeParams({ encoder: 'libx265', speed: 'veryfast' }))
+    const slow = estimateOutputMB(item, normalizeParams({ encoder: 'libx265', speed: 'slow' }))
+    expect(fast).toBeGreaterThan(slow)
+  })
+
+  it('outputDimensions 按宽度上限等比缩小', () => {
+    expect(outputDimensions(3840, 2880, '1080p')).toEqual({ width: 1920, height: 1440 })
+    expect(outputDimensions(3840, 2160, '720p')).toEqual({ width: 1280, height: 720 })
+    expect(outputDimensions(1280, 720, '1080p')).toEqual({ width: 1280, height: 720 })
   })
 
   it('限制峰值码率会压低预估体积', () => {

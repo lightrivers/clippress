@@ -145,6 +145,11 @@ export class MediaProbe {
     return fractionValue(this.fpsFraction)
   }
 
+  /** 首条音轨码率（bps），未知为 0 */
+  get audioBitRate(): number {
+    return safeInt(this.audios[0]?.bit_rate)
+  }
+
   get bitDepth(): number {
     const pix = this.pixFmt.toLowerCase()
     if (pix.includes('12')) return 12

@@ -16,20 +16,20 @@ export const ENCODER_OPTIONS = [
 ] as const
 
 export const BITDEPTH_OPTIONS = [
-  { value: '10bit', label: '10bit (Main 10)' },
+  { value: '10bit', label: '10bit' },
   { value: '8bit', label: '8bit' }
 ] as const
 
 export const SPEED_OPTIONS = [
-  { value: 'veryfast', label: 'veryfast · 极快' },
-  { value: 'fast', label: 'fast · 较快' },
-  { value: 'medium', label: 'medium · 均衡推荐' },
-  { value: 'slow', label: 'slow · 极致压缩' }
+  { value: 'veryfast', label: 'veryfast' },
+  { value: 'fast', label: 'fast' },
+  { value: 'medium', label: 'medium' },
+  { value: 'slow', label: 'slow' }
 ] as const
 
 export const FPS_OPTIONS = [
-  { value: 'source', label: '保持原帧率' },
-  { value: 'half', label: '精确减半 (50→25fps)' },
+  { value: 'source', label: '原帧率' },
+  { value: 'half', label: '减半' },
   { value: '25', label: '25 fps' },
   { value: '30', label: '30 fps' },
   { value: '50', label: '50 fps' },
@@ -37,13 +37,13 @@ export const FPS_OPTIONS = [
 ] as const
 
 export const RES_OPTIONS = [
-  { value: 'source', label: '保持原分辨率' },
-  { value: '1080p', label: '上限 1080p（绝不放大）' },
-  { value: '720p', label: '上限 720p（绝不放大）' }
+  { value: 'source', label: '原分辨率' },
+  { value: '1080p', label: '1080p' },
+  { value: '720p', label: '720p' }
 ] as const
 
 export const AUDIO_OPTIONS = [
-  { value: 'copy', label: '直通 (copy)' },
+  { value: 'copy', label: '直通' },
   { value: 'aac192', label: 'AAC 192k' },
   { value: 'aac128', label: 'AAC 128k' }
 ] as const
@@ -116,31 +116,84 @@ export function normalizeParams(raw: Partial<CompressParams> | null | undefined)
   }
 }
 
-export function estimateOutputMB(
-  item: { sizeMB: number; isH264: boolean; fps: number; hasTrashStreams: boolean; durationSec: number },
-  params: CompressParams
-): number {
+export interface EstimateSource {
+  sizeMB: number
+  durationSec: number
+  isH264: boolean
+  fps: number
+  width: number
+  height: number
+  hasTrashStreams: boolean
+  /** 首条音轨码率 kbps；0 表示没有音轨 */
+  audioKbps: number
+  hasAudio: boolean
+}
+
+const SPEED_FACTOR: Record<string, number> = { veryfast: 1.18, fast: 1.06, medium: 1, slow: 0.97 }
+
+/** 输出画面尺寸：与 ffmpeg 的 scale='min(W,iw)':-2 一致，按宽度上限等比缩小，绝不放大。 */
+export function outputDimensions(
+  width: number,
+  height: number,
+  resolution: CompressParams['resolution']
+): { width: number; height: number } {
+  if (resolution === 'source' || width <= 0 || height <= 0) return { width, height }
+  const cap = resolution === '1080p' ? 1920 : 1280
+  if (width <= cap) return { width, height }
+  const h = Math.round((height * cap) / width / 2) * 2
+  return { width: cap, height: h }
+}
+
+export function outputFps(srcFps: number, mode: CompressParams['fps']): number {
+  if (mode === 'source' || srcFps <= 0) return srcFps
+  if (mode === 'half') return srcFps >= 45 ? srcFps / 2 : srcFps
+  return Number(mode)
+}
+
+/** 成品音频码率 kbps */
+export function outputAudioKbps(src: Pick<EstimateSource, 'audioKbps' | 'hasAudio'>, audio: CompressParams['audio']): number {
+  if (!src.hasAudio) return 0
+  if (audio === 'aac192') return 192
+  if (audio === 'aac128') return 128
+  return src.audioKbps > 0 ? src.audioKbps : 192
+}
+
+/**
+ * 公式预估（抽样试压结果出来前的粗估）。按「源视频码率 × 比例」分别估视频与音频：
+ * 比例由 CRF、编码速度、帧率变化、分辨率缩放决定；限速时视频码率封顶。
+ * 画面内容（暗场/静止 vs 运动/细节）影响极大，公式无法反映，所以界面以抽样试压为准。
+ */
+export function estimateOutputMB(item: EstimateSource, params: CompressParams): number {
   if (params.encoder === 'copy') {
     const trimmed = item.hasTrashStreams ? item.sizeMB * 0.982 : item.sizeMB
     return Math.max(0.5, Number(trimmed.toFixed(1)))
   }
+  const dur = item.durationSec
+  if (!(dur > 0) || !(item.sizeMB > 0)) return Math.max(0.8, Number((item.sizeMB * 0.3).toFixed(1)))
+  const totalKbps = (item.sizeMB * 1024 * 1024 * 8) / 1000 / dur
+  const srcAudio = item.hasAudio ? Math.max(0, item.audioKbps) : 0
+  const srcVideoKbps = Math.max(totalKbps * 0.5, totalKbps - srcAudio)
+
   let ratio: number
   if (params.encoder === 'libx265') {
-    const base = item.isH264 ? 0.58 : 0.376
-    ratio = base * Math.pow(0.885, params.crf - 28)
+    ratio = (item.isH264 ? 0.58 : 0.376) * Math.pow(0.885, params.crf - 28)
   } else {
-    const base = item.isH264 ? 0.86 : 0.52
-    ratio = base * Math.pow(0.895, params.crf - 25)
+    ratio = (item.isH264 ? 0.86 : 0.52) * Math.pow(0.895, params.crf - 25)
   }
-  if (params.fps === 'half' && item.fps >= 45) ratio *= 0.64
-  else if ((params.fps === '25' || params.fps === '30') && item.fps >= 45) ratio *= 0.68
-  if (params.resolution === '720p') ratio *= 0.65
-  let est = item.sizeMB * ratio
-  if (params.maxrate_enabled && params.maxrate_mbps > 0 && item.durationSec > 0) {
-    const cap = (params.maxrate_mbps * 0.62 * item.durationSec) / 8 + 1.2
-    est = Math.min(est, cap)
+  ratio *= SPEED_FACTOR[params.speed] ?? 1
+  const outF = outputFps(item.fps, params.fps)
+  if (item.fps > 0 && outF > 0 && outF < item.fps) ratio *= Math.pow(outF / item.fps, 0.65)
+  const dim = outputDimensions(item.width, item.height, params.resolution)
+  if (item.width > 0 && item.height > 0 && dim.width < item.width) {
+    ratio *= Math.pow((dim.width * dim.height) / (item.width * item.height), 0.75)
   }
-  return Math.max(0.8, Math.min(item.sizeMB * 1.15, Number(est.toFixed(1))))
+  let videoKbps = srcVideoKbps * ratio
+  if (params.maxrate_enabled && params.maxrate_mbps > 0) {
+    videoKbps = Math.min(videoKbps, params.maxrate_mbps * 1000 * 0.62)
+  }
+  const audioKbps = outputAudioKbps(item, params.audio)
+  const mb = ((videoKbps + audioKbps) * 1000 * dur) / 8 / 1024 / 1024 + 0.2
+  return Math.max(0.8, Math.min(item.sizeMB * 1.15, Number(mb.toFixed(1))))
 }
 
 export function formatParamSummary(

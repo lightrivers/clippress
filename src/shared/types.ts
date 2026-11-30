@@ -89,6 +89,13 @@ export interface CompressItem {
   isH264: boolean
   isHevc: boolean
   hasTrashStreams: boolean
+  hasAudio: boolean
+  /** 首条音轨码率 kbps，未知为 0 */
+  audioKbps: number
+  /** 抽样试压得到的预估（MB）；key 对应当时的参数签名 */
+  sampleEstMB: number
+  sampleKey: string
+  sampleState: 'idle' | 'running' | 'done' | 'error'
   shootDate: number | null
   shootDateSource: string
   checked: boolean
@@ -102,6 +109,13 @@ export interface CompressItem {
   afterSize: number
   error: string
   dateWarning: string
+}
+
+export interface SampleEstimateResponse {
+  ok: boolean
+  mb: number
+  stopped?: boolean
+  error?: string
 }
 
 export interface RecoveryItem {

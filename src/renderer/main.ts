@@ -3,6 +3,7 @@ import type {
   AppSettings,
   CompressItem,
   CompressParams,
+  SampleEstimateResponse,
   FfmpegStatus,
   Preset,
   RecoveryItem,
@@ -280,6 +281,7 @@ function applyPreset(index: number): void {
   renderPresets()
   renderSummary()
   renderCards()
+  refreshSampling()
   toast(`已切换为「${preset.name}」`)
 }
 
@@ -380,6 +382,7 @@ function onDrawerEdit(): void {
   applyRisk()
   renderSummary()
   renderCards()
+  refreshSampling()
 }
 
 function setDrawer(open: boolean): void {
@@ -414,17 +417,107 @@ function applyRisk(): void {
   }
 }
 
-function estimatedFor(item: CompressItem): number {
+/** 影响成品体积的参数签名；签名变了，之前的试压结果就作废。 */
+function paramKey(p: CompressParams = state.params): string {
+  return [p.encoder, p.bit_depth, p.crf, p.speed, p.fps, p.resolution, p.maxrate_enabled ? p.maxrate_mbps : 0, p.audio].join('|')
+}
+
+function formulaFor(item: CompressItem): number {
   return estimateOutputMB(
     {
-      sizeMB: sizeMB(item.size),
+      sizeMB: item.size / (1024 * 1024),
       isH264: item.isH264,
       fps: item.fps,
+      width: item.width,
+      height: item.height,
       hasTrashStreams: item.hasTrashStreams,
-      durationSec: item.duration
+      durationSec: item.duration,
+      audioKbps: item.audioKbps,
+      hasAudio: item.hasAudio
     },
     state.params
   )
+}
+
+function hasSample(item: CompressItem): boolean {
+  return item.sampleState === 'done' && item.sampleKey === paramKey()
+}
+
+/**
+ * 同一批素材画面内容往往相近：用已试压条目的「试压值 / 公式值」中位数校正还没轮到的条目，
+ * 让等待期间的粗估也不至于差出数倍。
+ */
+function batchCalibration(): number {
+  const ratios = state.queue
+    .filter((item) => hasSample(item))
+    .map((item) => item.sampleEstMB / Math.max(0.1, formulaFor(item)))
+    .filter((r) => Number.isFinite(r) && r > 0)
+    .sort((a, b) => a - b)
+  if (!ratios.length) return 1
+  const mid = Math.floor(ratios.length / 2)
+  return ratios.length % 2 ? ratios[mid] : (ratios[mid - 1] + ratios[mid]) / 2
+}
+
+function estimatedFor(item: CompressItem, calibration = 1): number {
+  if (hasSample(item)) return item.sampleEstMB
+  return Math.max(0.8, Number((formulaFor(item) * calibration).toFixed(1)))
+}
+
+/** 公式只是粗估（画面内容对体积影响极大），所以后台逐条抽 3 段×3 秒按真实参数试压，外推成品体积。 */
+let samplerBusy = false
+let samplingKey = ''
+const scheduleSampling = debounce(() => void runSampler(), 700)
+
+function needsSample(item: CompressItem, key: string): boolean {
+  if (!item.checked || item.error || item.progress > 0) return false
+  if (state.params.encoder === 'copy') return false
+  return !(item.sampleKey === key && (item.sampleState === 'done' || item.sampleState === 'error'))
+}
+
+function refreshSampling(): void {
+  if (samplerBusy && samplingKey !== paramKey()) void api.cancelEstimate()
+  scheduleSampling()
+}
+
+async function runSampler(): Promise<void> {
+  if (samplerBusy) return
+  samplerBusy = true
+  try {
+    while (!state.running && !state.recoveryRunning && state.ffmpeg?.ready) {
+      const key = paramKey()
+      const item = state.queue.find((entry) => needsSample(entry, key))
+      if (!item) break
+      samplingKey = key
+      item.sampleState = 'running'
+      item.sampleKey = key
+      renderCards()
+      let res: SampleEstimateResponse
+      try {
+        res = await api.sampleEstimate(item.path, state.params)
+      } catch (err) {
+        res = { ok: false, mb: 0, error: (err as Error).message }
+      }
+      if (item.sampleKey !== key || paramKey() !== key) {
+        item.sampleState = 'idle'
+        item.sampleKey = ''
+      } else if (res.ok && res.mb > 0) {
+        item.sampleState = 'done'
+        item.sampleEstMB = res.mb
+      } else if (res.stopped) {
+        item.sampleState = 'idle'
+        item.sampleKey = ''
+        if (state.running || state.recoveryRunning) break
+      } else {
+        item.sampleState = 'error'
+      }
+      renderCards()
+    }
+  } finally {
+    samplerBusy = false
+    samplingKey = ''
+  }
+  // 试压期间参数又变了：再排一次
+  if (!state.running && state.queue.some((entry) => needsSample(entry, paramKey()))) scheduleSampling()
 }
 
 function renderCards(): void {
@@ -434,11 +527,15 @@ function renderCards(): void {
   let checked = 0
   let sumIn = 0
   let sumOut = 0
+  let roughCount = 0
 
   if (!isEmpty) {
+    const calibration = state.params.encoder === 'copy' ? 1 : batchCalibration()
     $.cardList.innerHTML = state.queue
       .map((item) => {
-        const est = item.afterSize > 0 ? sizeMB(item.afterSize) : estimatedFor(item)
+        const est = item.afterSize > 0 ? sizeMB(item.afterSize) : estimatedFor(item, calibration)
+        const rough = item.afterSize <= 0 && state.params.encoder !== 'copy' && !hasSample(item)
+        if (rough && item.checked) roughCount += 1
         item.estimatedOutMB = est
         const pct = item.size > 0 ? Math.round(((sizeMB(item.size) - est) / sizeMB(item.size)) * 100) : 0
         if (item.checked) {
@@ -467,11 +564,24 @@ function renderCards(): void {
         const delta =
           item.afterSize > 0
             ? `${sizeMB(item.size).toFixed(1)}M → <strong>${sizeMB(item.afterSize).toFixed(1)}M</strong>`
-            : `${sizeMB(item.size).toFixed(1)}M → <strong>${est.toFixed(1)}M</strong>`
+            : `${sizeMB(item.size).toFixed(1)}M → <strong>${rough ? '≈' : ''}${est.toFixed(1)}M</strong>`
+        const saving = Math.max(0, pct)
         const saveTag =
           item.progress >= 100
-            ? `完成 · 省 ${Math.max(0, pct)}%`
-            : `${item.checked ? '省约' : '预计省'} ${Math.max(0, pct)}%`
+            ? `完成 · 省 ${saving}%`
+            : item.sampleState === 'running' && item.sampleKey === paramKey()
+              ? `试压估算中 · 粗估省 ${saving}%`
+              : rough
+                ? `粗估省 ${saving}%`
+                : `${item.checked ? '省约' : '预计省'} ${saving}%`
+        const saveTip = item.afterSize > 0
+          ? '实际成品体积'
+          : rough
+            ? calibration !== 1
+              ? '粗估：按同批已试压条目校正的公式值；后台试压完成后会更新'
+              : '公式粗估：按源码率和参数推算，不含画面内容的影响；后台试压完成后会更新'
+            : '按当前参数抽 3 段、每段 3 秒试压后外推，误差一般在 10% 以内'
+
         return (
           `<div class="clip-card ${cardClass}" data-card="${escapeHtml(item.id)}">` +
           '<div class="clip-main">' +
@@ -479,7 +589,7 @@ function renderCards(): void {
           `<div class="thumb-badge${item.isH264 ? ' is-h264' : ''}"><span>${item.isH264 ? 'H.264' : 'HEVC'}</span><span style="font-weight:400;opacity:.85">${Math.round(item.fps)}p</span></div>` +
           `<div style="min-width:0"><div class="clip-title">${escapeHtml(item.name)}</div>` +
           `<div class="clip-meta"><span>${escapeHtml(item.codec || '—')} · ${item.bitDepth}bit</span><span>${item.bitrate.toFixed(1)}M</span><span>拍摄：${escapeHtml(formatLocal(item.shootDate))}</span></div></div>` +
-          `<div class="clip-right"><div class="size-delta mono">${delta}</div><span class="save-tag">${saveTag}</span></div>` +
+          `<div class="clip-right"><div class="size-delta mono">${delta}</div><span class="save-tag" title="${escapeHtml(saveTip)}">${saveTag}</span></div>` +
           `</div>${note}${progress}</div>`
         )
       })
@@ -497,6 +607,7 @@ function renderCards(): void {
             : '防误二压跳过：已是低码率 H.264 成品（如 Mimo 导出），再压会变糊'
         }
         renderCards()
+        refreshSampling()
       })
     })
   }
@@ -505,7 +616,7 @@ function renderCards(): void {
   updateStartButtons()
   if (state.tab === 'compress' && !state.running && !state.recoveryRunning) {
     if (!isEmpty && checked > 0) {
-      $.runLabel.textContent = `选中 ${checked} 条 · 预计 ${sumIn.toFixed(1)} MB → ${sumOut.toFixed(1)} MB`
+      $.runLabel.textContent = `选中 ${checked} 条 · 预计 ${sumIn.toFixed(1)} MB → ${sumOut.toFixed(1)} MB${roughCount ? `（${roughCount} 条粗估，试压中）` : ''}`
       $.runStat.textContent = `省 ${Math.max(0, sumIn - sumOut).toFixed(1)} MB`
     } else {
       $.runLabel.textContent = '等待拖入或选择视频…'
@@ -548,6 +659,7 @@ async function addPaths(paths: string[]): Promise<void> {
     state.queue.push(...probed)
     applyRisk()
     renderCards()
+    refreshSampling()
     const parts: string[] = [`已添加 ${probed.length} 个视频`]
     if (scan.skippedLrf) parts.push(`自动忽略 ${scan.skippedLrf} 个 .LRF 缓存`)
     toast(parts.join(' · '))
@@ -1161,6 +1273,7 @@ function bindStaticEvents(): void {
     })
     applyRisk()
     renderCards()
+    refreshSampling()
   })
   el<HTMLButtonElement>('b-uncheck-all').addEventListener('click', () => {
     if (state.running) return
@@ -1382,6 +1495,7 @@ function bindIpcEvents(): void {
       toast(event.outputDirs.length ? '全部压制完成，输出目录已准备好' : '全部压制完成')
     }
     renderCards()
+    refreshSampling()
   })
 
   api.onRecoveryProgress((event) => {

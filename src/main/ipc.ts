@@ -16,6 +16,7 @@ import type {
   RecoveryProgressEvent,
   RecoveryScanRequest,
   RecoveryScanResult,
+  SampleEstimateResponse,
   ScanResult,
   SourceCandidate,
   StartCompressResult,
@@ -25,6 +26,7 @@ import { IPC } from '../shared/ipc'
 import type { ToolPaths } from '../core/tools'
 import type { FfmpegStatus } from '../shared/types'
 import { compressFile } from '../core/compress'
+import { sampleEstimate } from '../core/estimate'
 import {
   analyzeModeAFile,
   iterVideoFiles,
@@ -54,6 +56,7 @@ interface Context {
 let ctx: Context | null = null
 let compressAbort: AbortController | null = null
 let recoveryAbort: AbortController | null = null
+let sampleAbort: AbortController | null = null
 
 function send(channel: string, payload: unknown): void {
   if (ctx && !ctx.win.isDestroyed()) ctx.win.webContents.send(channel, payload)
@@ -170,6 +173,11 @@ async function probeToItem(filePath: string): Promise<CompressItem> {
     isH264: false,
     isHevc: false,
     hasTrashStreams: false,
+    hasAudio: false,
+    audioKbps: 0,
+    sampleEstMB: 0,
+    sampleKey: '',
+    sampleState: 'idle',
     shootDate: null,
     shootDateSource: '',
     checked: true,
@@ -207,6 +215,8 @@ async function probeToItem(filePath: string): Promise<CompressItem> {
       isH264: probe.isH264,
       isHevc: probe.isHevc,
       hasTrashStreams: probe.dataStreamCount > 0 || probe.attachedPicCount > 0,
+      hasAudio: probe.audios.length > 0,
+      audioKbps: Math.round(probe.audioBitRate / 1000),
       shootDate: dateInfo?.epochMs ?? null,
       shootDateSource: dateInfo?.source ?? '未识别',
       beforeSize: probe.size,
@@ -285,8 +295,30 @@ export function registerIpc(context: Context): void {
 
   ipcMain.handle(IPC.resetPresets, async () => context.store.resetPresets())
 
+  ipcMain.handle(IPC.sampleEstimate, async (_event, filePath: string, raw: CompressParams): Promise<SampleEstimateResponse> => {
+    if (compressAbort || recoveryAbort) return { ok: false, mb: 0, stopped: true }
+    if (!context.ffmpeg.ready) return { ok: false, mb: 0, error: context.ffmpeg.message }
+    sampleAbort?.abort()
+    const abort = new AbortController()
+    sampleAbort = abort
+    try {
+      return await sampleEstimate({ src: filePath, params: raw, tools: context.tools, signal: abort.signal })
+    } catch (err) {
+      return { ok: false, mb: 0, error: (err as Error).message }
+    } finally {
+      if (sampleAbort === abort) sampleAbort = null
+    }
+  })
+
+  ipcMain.handle(IPC.cancelEstimate, async () => {
+    sampleAbort?.abort()
+    sampleAbort = null
+  })
+
   ipcMain.handle(IPC.startCompress, async (_event, payload: CompressStartPayload): Promise<StartCompressResult> => {
     if (compressAbort) return { ok: false, error: '已有压制任务正在运行' }
+    sampleAbort?.abort()
+    sampleAbort = null
     if (!payload.items.length) return { ok: false, error: '没有勾选的文件' }
     if (!context.ffmpeg.ready) return { ok: false, error: context.ffmpeg.message }
     const params: CompressParams = normalizeParams(payload.params)
@@ -594,6 +626,7 @@ export function registerIpc(context: Context): void {
 export function abortAllJobs(): void {
   compressAbort?.abort()
   recoveryAbort?.abort()
+  sampleAbort?.abort()
 }
 
 export function getFfmpegStatus(): FfmpegStatus | null {
