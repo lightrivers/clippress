@@ -44,7 +44,7 @@ const WIN_LOCAL_DIRS = [
 ].filter(Boolean)
 
 // Windows：本地缺失时，在 tools\opt 下扫描 ffmpeg*\bin 作为兜底
-const WIN_LOCAL_SCAN_ROOT = 'D:\\AIWorkSpace\\tools\\opt'
+const WIN_LOCAL_SCAN_ROOT = 'D:\\AIWorkSpace\\tools'
 
 // BtbN 的 GPL 静态包（含 libx265，10bit 编码可用）
 const BTBN_WIN64_GPL_URL =
