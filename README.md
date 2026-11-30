@@ -170,7 +170,7 @@ npm run dist:mac
 
 - 安装包通过 electron-builder 的 `extraResources` 把 `resources/bin/` 映射为应用内的 `bin/`，运行时直接从 `process.resourcesPath/bin` 加载，**用户无需自备 FFmpeg**。
 - 来源：
-  - Windows：优先复制本机 `D:\AIWorkSpace\tools\opt\ffmpeg_9.0-essentials\bin` 的官方 essentials 构建；本机没有时自动下载 [BtbN/FFmpeg-Builds](https://github.com/BtbN/FFmpeg-Builds) 的 **win64 GPL 静态包**。
+  - Windows：优先复制本机 `D:\AIWorkSpace\tools\ffmpeg\bin` 的官方 essentials 构建；本机没有时自动下载 [BtbN/FFmpeg-Builds](https://github.com/BtbN/FFmpeg-Builds) 的 **win64 GPL 静态包**。
   - macOS：下载 [martin-riedl FFmpeg builds](https://ffmpeg.martin-riedl.de/) 的 arm64 / amd64 静态构建。
 - 所有来源在落盘前都会实际运行校验：`ffmpeg -version`、`ffprobe -version`、`ffmpeg -h encoder=libx265` 必须包含 `yuv420p10le`，否则脚本以非 0 退出，绝不把坏二进制打进安装包。
 - **GPL 合规**：内置的 ffmpeg 是 GPL 构建（包含 libx265 等 GPL 组件），因此**分发的安装包整体需遵守 GPL 的相应义务**。ClipPress 自身代码以 MIT 许可（见 [LICENSE](LICENSE)），仅以独立进程方式调用 ffmpeg，不修改其源码。FFmpeg 源码与构建脚本见上方链接。

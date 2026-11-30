@@ -17,7 +17,7 @@
  *   --help
  *
  * 来源：
- *   Windows  优先复制本机 D:\AIWorkSpace\tools\opt\ffmpeg_9.0-essentials\bin
+ *   Windows  优先复制本机 D:\AIWorkSpace\tools\ffmpeg\bin
  *            （可用 CLIPPRESS_FFMPEG_DIR 覆盖），否则下载 BtbN GPL 静态包。
  *   macOS    下载 https://ffmpeg.martin-riedl.de/redirect/latest/macos/<arch>/release
  *
@@ -40,7 +40,7 @@ const OUT_DIR = path.join(ROOT, 'resources', 'bin')
 // Windows：本机优先复制的候选目录（按顺序）
 const WIN_LOCAL_DIRS = [
   process.env.CLIPPRESS_FFMPEG_DIR,
-  'D:\\AIWorkSpace\\tools\\opt\\ffmpeg_9.0-essentials\\bin'
+  'D:\\AIWorkSpace\\tools\\ffmpeg\\bin'
 ].filter(Boolean)
 
 // Windows：本地缺失时，在 tools\opt 下扫描 ffmpeg*\bin 作为兜底
@@ -368,7 +368,7 @@ function finalCheck(platform) {
 
 // ---------------------------------------------------------------- platforms
 
-/** Windows 本地兜底：扫描 tools\opt\ffmpeg*\bin。 */
+/** Windows 本地兜底：扫描 tools\ffmpeg*\bin。 */
 function scanLocalWindowsDirs() {
   const found = []
   try {
