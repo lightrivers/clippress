@@ -1,5 +1,7 @@
 import type {
   AppSettings,
+  CompressParams,
+  SampleEstimateResponse,
   CompressFinishedPayload,
   CompressItem,
   CompressProgressEvent,
@@ -31,6 +33,8 @@ export interface ClipPressApi {
   resetPresets(): Promise<Preset[]>
   startCompress(payload: CompressStartPayload): Promise<StartCompressResult>
   stopCompress(): Promise<void>
+  sampleEstimate(path: string, params: CompressParams): Promise<SampleEstimateResponse>
+  cancelEstimate(): Promise<void>
   onCompressProgress(cb: (event: CompressProgressEvent) => void): () => void
   onCompressFinished(cb: (event: CompressFinishedPayload) => void): () => void
   scanRecovery(request: RecoveryScanRequest): Promise<RecoveryScanResult>

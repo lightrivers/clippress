@@ -589,3 +589,13 @@ button.btn-soft.is-mode-active:hover:not(:disabled) { background: var(--accent-h
   .warm-empty-illus { width: 40px; height: 40px; }
   .warm-empty p { line-height: 1.45; }
 }
+
+/* 常用操作按钮：比 btn-soft 更显眼（微调参数 = 主色描边，清空列表 = 警示色描边） */
+button.btn-soft.btn-accent-soft {
+  background: var(--accent-soft); border-color: var(--accent); color: var(--accent); font-weight: 600;
+}
+button.btn-soft.btn-accent-soft:hover:not(:disabled) { background: var(--accent); color: #FAF7F0; border-color: var(--accent); }
+button.btn-soft.btn-danger-soft {
+  background: var(--coral-soft); border-color: #E7B3AF; color: var(--coral); font-weight: 600;
+}
+button.btn-soft.btn-danger-soft:hover:not(:disabled) { background: var(--coral); color: #fff; border-color: var(--coral); }
