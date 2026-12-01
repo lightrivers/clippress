@@ -195,7 +195,8 @@ export function estimateOutputMB(item: EstimateSource, params: CompressParams): 
   // 同画质下显卡成品与 CPU 的倍率（AMD 实测表，按 CRF 插值；NVIDIA 暂按同表）
   const gpuRatio = gpuSizeRatioForEncoder(params.encoder, params.crf)
   if (gpuRatio !== 1) ratio *= gpuRatio
-  ratio *= SPEED_FACTOR[params.speed] ?? 1
+  // 速度档只影响 CPU 编码的体积（x265/x264 慢档省 3~18%）；显卡实测同 QP 下 speed/quality 体积几乎不变
+  if (!gpuCodecOfEncoder(params.encoder)) ratio *= SPEED_FACTOR[params.speed] ?? 1
   const outF = outputFps(item.fps, params.fps)
   if (item.fps > 0 && outF > 0 && outF < item.fps) ratio *= Math.pow(outF / item.fps, 0.65)
   const dim = outputDimensions(item.width, item.height, params.resolution)

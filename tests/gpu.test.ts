@@ -460,6 +460,26 @@ describe('参数规范化、预估与摘要覆盖显卡编码', () => {
     expect(gpuH264 / cpuH264).toBeCloseTo(GPU_H264_SIZE_RATIO, 1)
   })
 
+  it('显卡粗估不受速度档影响（AMF 同 QP 下体积几乎不变），CPU 仍受 preset 影响', () => {
+    const item = {
+      sizeMB: 234.7,
+      isH264: false,
+      fps: 50,
+      hasTrashStreams: false,
+      durationSec: 54.8,
+      width: 1920,
+      height: 1080,
+      hasAudio: true,
+      audioKbps: 128
+    }
+    const gpuFast = estimateOutputMB(item, normalizeParams({ encoder: 'gpu_hevc', crf: 28, speed: 'veryfast' }))
+    const gpuSlow = estimateOutputMB(item, normalizeParams({ encoder: 'gpu_hevc', crf: 28, speed: 'slow' }))
+    expect(gpuFast).toBeCloseTo(gpuSlow, 3)
+    const cpuFast = estimateOutputMB(item, normalizeParams({ encoder: 'libx265', crf: 28, speed: 'veryfast' }))
+    const cpuSlow = estimateOutputMB(item, normalizeParams({ encoder: 'libx265', crf: 28, speed: 'slow' }))
+    expect(cpuFast).toBeGreaterThan(cpuSlow)
+  })
+
   it('formatParamSummary 显示「显卡 H.265 · AMD」', () => {
     const text = formatParamSummary(
       normalizeParams({ encoder: 'gpu_hevc', bit_depth: '10bit', crf: 30 }),
