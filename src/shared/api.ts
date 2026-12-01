@@ -50,5 +50,9 @@ export interface ClipPressApi {
   revealPath(filePath: string): Promise<void>
   getFfmpegStatus(): Promise<FfmpegStatus>
   onGpuDetected(cb: (gpu: GpuInfo) => void): () => void
+  /** ffmpeg 定位/能力探测完成后，主进程推送的最新状态。 */
+  onFfmpegStatus(cb: (status: FfmpegStatus) => void): () => void
+  /** 是否开启启动耗时诊断（设置 CLIPPRESS_STARTUP_LOG 时为 true）。 */
+  startupTiming: boolean
   getPlatform(): string
 }

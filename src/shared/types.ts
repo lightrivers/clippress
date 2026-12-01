@@ -204,6 +204,12 @@ export interface FfmpegStatus {
   has10BitX265: boolean
   source: 'bundled' | 'path' | 'missing'
   message: string
+  /**
+   * 是否仍在后台校验版本 / 10bit 能力。
+   * 窗口先出来时状态是「初步可用」（只做了文件存在检查），此时 pending=true，
+   * 探测完成后主进程会推送 pending=false 的最终状态。
+   */
+  pending: boolean
   /** 显卡编码检测结果；null 表示仍在检测中。 */
   gpu: GpuInfo | null
 }

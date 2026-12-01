@@ -26,6 +26,7 @@ import type {
 import { IPC } from '../shared/ipc'
 import type { ToolPaths } from '../core/tools'
 import type { FfmpegStatus } from '../shared/types'
+import { commandBlockReason, type FfmpegSnapshot } from './ffmpeg-runtime'
 import { compressFile } from '../core/compress'
 import { sampleEstimate } from '../core/estimate'
 import {
@@ -50,8 +51,15 @@ import type { Store } from './store'
 interface Context {
   win: BrowserWindow
   store: Store
-  tools: ToolPaths
-  ffmpeg: FfmpegStatus
+  /**
+   * 延迟解析的 ffmpeg 路径：窗口刚创建时 ffmpeg 还在后台探测，
+   * 所有需要真正调用 ffmpeg/ffprobe 的 handler 内部 `await` 它（最多等 10 秒）。
+   */
+  tools: () => Promise<ToolPaths>
+  /** 当前 ffmpeg 状态快照；窗口刚出来时可能仍是 pending 的初步状态。 */
+  ffmpeg: () => FfmpegStatus
+  /** 等 ffmpeg 探测结束（或超时）后的最新快照；危险操作必须先过这一关。 */
+  whenFfmpegReady: (timeoutMs?: number) => Promise<FfmpegSnapshot>
 }
 
 let ctx: Context | null = null
@@ -155,7 +163,7 @@ async function mapLimit<T, R>(
   return results
 }
 
-async function probeToItem(filePath: string): Promise<CompressItem> {
+async function probeToItem(filePath: string, tools: ToolPaths): Promise<CompressItem> {
   const id = `C_${hashPath(filePath)}`
   const base: CompressItem = {
     id,
@@ -195,7 +203,7 @@ async function probeToItem(filePath: string): Promise<CompressItem> {
     dateWarning: ''
   }
   try {
-    const probe = await probeMedia(filePath, ctx?.tools)
+    const probe = await probeMedia(filePath, tools)
     let dateInfo
     try {
       dateInfo = directorySourceDate(probe, filePath)
@@ -244,7 +252,7 @@ export function registerIpc(context: Context): void {
   ipcMain.handle(IPC.startup, async () => ({
     presets: context.store.getPresets(),
     settings: context.store.getSettings(),
-    ffmpeg: context.ffmpeg,
+    ffmpeg: context.ffmpeg(),
     platform: process.platform,
     version: app.getVersion()
   }))
@@ -280,7 +288,8 @@ export function registerIpc(context: Context): void {
   })
 
   ipcMain.handle(IPC.probeFiles, async (_event, paths: string[]) => {
-    return mapLimit(paths, 4, (p) => probeToItem(p))
+    const tools = await context.tools()
+    return mapLimit(paths, 4, (p) => probeToItem(p, tools))
   })
 
   ipcMain.handle(IPC.saveSettings, async (_event, patch: Partial<AppSettings>) => {
@@ -299,7 +308,10 @@ export function registerIpc(context: Context): void {
 
   ipcMain.handle(IPC.sampleEstimate, async (_event, filePath: string, raw: CompressParams): Promise<SampleEstimateResponse> => {
     if (compressAbort || recoveryAbort) return { ok: false, mb: 0, stopped: true }
-    if (!context.ffmpeg.ready) return { ok: false, mb: 0, error: context.ffmpeg.message }
+    // 试压会真的跑 ffmpeg：先等定位/探测结束，未就绪就拦截。
+    const snapshot = await context.whenFfmpegReady()
+    const blocked = commandBlockReason(snapshot.status)
+    if (blocked) return { ok: false, mb: 0, error: blocked }
     sampleAbort?.abort()
     const abort = new AbortController()
     sampleAbort = abort
@@ -307,7 +319,7 @@ export function registerIpc(context: Context): void {
       return await sampleEstimate({
         src: filePath,
         params: raw,
-        tools: context.tools,
+        tools: snapshot.tools,
         signal: abort.signal,
         onProgress: (percent) => send(IPC.estimateProgress, { path: filePath, percent })
       })
@@ -328,7 +340,10 @@ export function registerIpc(context: Context): void {
     sampleAbort?.abort()
     sampleAbort = null
     if (!payload.items.length) return { ok: false, error: '没有勾选的文件' }
-    if (!context.ffmpeg.ready) return { ok: false, error: context.ffmpeg.message }
+    // 安全门：tools 未就绪时绝不开始压制。等探测结束（通常 <1 秒），仍未就绪就明确拦截。
+    const snapshot = await context.whenFfmpegReady()
+    const blocked = commandBlockReason(snapshot.status)
+    if (blocked) return { ok: false, error: blocked }
     const params: CompressParams = normalizeParams(payload.params)
     const reserved = new Set<string>()
     const jobs: Array<{ id: string; src: string; dst: string; date: number | null; name: string }> = []
@@ -382,7 +397,7 @@ export function registerIpc(context: Context): void {
           params,
           dateMs: job.date,
           signal: controller.signal,
-          tools: context.tools,
+          tools: snapshot.tools,
           fileTimes,
           onProgress: (pct) => {
             send(IPC.compressProgress, {
@@ -455,6 +470,7 @@ export function registerIpc(context: Context): void {
 
   ipcMain.handle(IPC.scanRecovery, async (_event, request: RecoveryScanRequest): Promise<RecoveryScanResult> => {
     if (recoveryAbort) return { items: [], skippedLrf: 0, error: '已有恢复任务正在运行' }
+    const tools = await context.tools()
     try {
       if (request.mode === 'A') {
         const valid: string[] = []
@@ -468,7 +484,7 @@ export function registerIpc(context: Context): void {
           analyzeModeAFile({
             filePath: p,
             preferFilenameIfEqual: request.preferFilename !== false,
-            tools: context.tools
+            tools
           })
         )
         return { items, skippedLrf }
@@ -480,7 +496,7 @@ export function registerIpc(context: Context): void {
         originalDir: request.sourceDir,
         outputDir: request.outputDir,
         recursive: request.recursive !== false,
-        tools: context.tools
+        tools
       })
       return { items, skippedLrf: 0 }
     } catch (err) {
@@ -491,9 +507,11 @@ export function registerIpc(context: Context): void {
   ipcMain.handle(IPC.startRecovery, async (_event, items: RecoveryItem[], mode: 'A' | 'B'): Promise<StartRecoveryResult> => {
     if (recoveryAbort) return { ok: false, error: '已有恢复任务正在运行' }
     if (!items.length) return { ok: false, error: '没有可恢复的条目' }
-    if (!context.ffmpeg.ready && items.some((item) => item.needsRemux || item.action === 'remux')) {
-      return { ok: false, error: context.ffmpeg.message }
-    }
+    // 需要 remux 的条目必须等 ffmpeg 就绪；只同步系统时间的条目不需要 ffmpeg。
+    const snapshot = await context.whenFfmpegReady()
+    const needsFfmpeg = items.some((item) => item.needsRemux || item.action === 'remux')
+    const blocked = commandBlockReason(snapshot.status)
+    if (needsFfmpeg && blocked) return { ok: false, error: blocked }
     recoveryAbort = new AbortController()
     const controller = recoveryAbort
     const total = items.length
@@ -522,7 +540,7 @@ export function registerIpc(context: Context): void {
           mode === 'A'
             ? await recoverAItem(item, {
                 signal: controller.signal,
-                tools: context.tools,
+                tools: snapshot.tools,
                 fileTimes,
                 onProgress: (pct) =>
                   send(IPC.recoveryProgress, {
@@ -537,7 +555,7 @@ export function registerIpc(context: Context): void {
               })
             : await recoverBItem(item, {
                 signal: controller.signal,
-                tools: context.tools,
+                tools: snapshot.tools,
                 fileTimes,
                 onProgress: (pct) =>
                   send(IPC.recoveryProgress, {
@@ -594,9 +612,10 @@ export function registerIpc(context: Context): void {
 
   ipcMain.handle(IPC.listSources, async (_event, dir: string, recursive: boolean): Promise<SourceCandidate[]> => {
     const files = iterVideoFiles(dir, recursive, RECOVER_EXTS)
+    const tools = await context.tools()
     return mapLimit(files, 4, async (filePath) => {
       try {
-        const probe = await probeMedia(filePath, context.tools)
+        const probe = await probeMedia(filePath, tools)
         const info = strictSourceDate(probe, filePath)
         return {
           path: filePath,
@@ -638,18 +657,20 @@ export function abortAllJobs(): void {
 }
 
 /**
- * 启动时异步检测完显卡后调用：把结果补进启动状态、让后续命令构建拿到厂商，
- * 并通知已经打开的渲染进程（窗口显示不等检测）。
+ * 后台 ffmpeg 探测完成后调用：把最终状态推给已经打开的渲染进程
+ * （窗口显示不等探测，界面状态条随后更新为真实版本 / 10bit 信息）。
  */
-export function setGpuInfo(gpu: GpuInfo): void {
-  if (!ctx) return
-  ctx.ffmpeg = { ...ctx.ffmpeg, gpu }
-  ctx.tools.gpuVendor = gpu.vendor
+export function pushFfmpegStatus(status: FfmpegStatus): void {
+  send(IPC.ffmpegStatus, status)
+}
+
+/** 显卡检测完成后把结果推给渲染进程（结果同时已并入 runtime 的状态快照）。 */
+export function pushGpuInfo(gpu: GpuInfo): void {
   send(IPC.gpuDetected, gpu)
 }
 
 export function getFfmpegStatus(): FfmpegStatus | null {
-  return ctx?.ffmpeg ?? null
+  return ctx?.ffmpeg() ?? null
 }
 
 export function formatDateForDisplay(dateMs: number | null): string {
