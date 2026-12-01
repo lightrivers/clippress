@@ -1,16 +1,12 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import type {
-  AudioMode,
-  BitDepth,
   CompressParams,
   Encoder,
-  FpsMode,
   Preset,
-  PresetFile,
-  ResolutionMode,
-  Speed
+  PresetFile
 } from '../shared/types'
+import { normalizeParams } from '../shared/ui-data'
 import type { MediaProbe } from './probe'
 
 export const FALLBACK_HOST_SUBDIR = '_output'
@@ -113,9 +109,11 @@ export const DEFAULT_PRESETS: Preset[] = [
 ]
 
 export const ENCODER_OPTIONS = [
-  { value: 'libx265', label: 'libx265 (H.265)' },
-  { value: 'libx264', label: 'libx264 (H.264)' },
-  { value: 'copy', label: '无损直通 (copy)' }
+  { value: 'libx265', label: 'H.265 · CPU' },
+  { value: 'libx264', label: 'H.264 · CPU' },
+  { value: 'gpu_hevc', label: 'H.265 · 显卡' },
+  { value: 'gpu_h264', label: 'H.264 · 显卡' },
+  { value: 'copy', label: '无损直通' }
 ] as const
 
 export const BITDEPTH_OPTIONS = [
@@ -173,48 +171,6 @@ export function clonePresets(presets: Preset[] = DEFAULT_PRESETS): Preset[] {
   return JSON.parse(JSON.stringify(presets)) as Preset[]
 }
 
-const encoderSet = new Set<Encoder>(['libx265', 'libx264', 'copy'])
-const depthSet = new Set<BitDepth>(['10bit', '8bit'])
-const speedSet = new Set<Speed>(['veryfast', 'fast', 'medium', 'slow'])
-const fpsSet = new Set<FpsMode>(['source', 'half', '25', '30', '50', '60'])
-const resSet = new Set<ResolutionMode>(['source', '1080p', '720p'])
-const audioSet = new Set<AudioMode>(['copy', 'aac192', 'aac128'])
-
-export function normalizeParams(raw: Partial<CompressParams> | null | undefined): CompressParams {
-  const input = raw ?? {}
-  const encoder: Encoder = encoderSet.has(input.encoder as Encoder)
-    ? (input.encoder as Encoder)
-    : 'libx265'
-  let depth: BitDepth = depthSet.has(input.bit_depth as BitDepth)
-    ? (input.bit_depth as BitDepth)
-    : '10bit'
-  if (encoder === 'libx264') depth = '8bit'
-  const speed: Speed = speedSet.has(input.speed as Speed) ? (input.speed as Speed) : 'medium'
-  const fps: FpsMode = fpsSet.has(input.fps as FpsMode) ? (input.fps as FpsMode) : 'source'
-  const resolution: ResolutionMode = resSet.has(input.resolution as ResolutionMode)
-    ? (input.resolution as ResolutionMode)
-    : 'source'
-  const audio: AudioMode = audioSet.has(input.audio as AudioMode)
-    ? (input.audio as AudioMode)
-    : 'copy'
-  const rawCrf = Math.trunc(Number(input.crf))
-  const crf = Number.isFinite(rawCrf) ? Math.max(15, Math.min(36, rawCrf)) : 28
-  const rawMbps = Number(input.maxrate_mbps)
-  const mbps = Number.isFinite(rawMbps) ? Math.max(0.1, Math.min(200, rawMbps)) : 5
-  return {
-    encoder,
-    bit_depth: depth,
-    crf,
-    maxrate_enabled: Boolean(input.maxrate_enabled),
-    maxrate_mbps: mbps,
-    speed,
-    fps,
-    resolution,
-    audio,
-    preserve_metadata: input.preserve_metadata !== false,
-    anti_reencode: Boolean(input.anti_reencode)
-  }
-}
 
 export function loadPresetsFromFile(
   filePath: string
@@ -237,6 +193,8 @@ export function loadPresetsFromFile(
         const fallback = known.get(id) ?? DEFAULT_PRESETS[Math.min(idx, 2)]
         const name = String((entry as Preset).name || fallback.name)
         const params = normalizeParams(((entry as Preset).params ?? fallback.params) as CompressParams)
+        const gpuParamsRaw = (entry as Preset).gpu_params
+        const gpu_params = gpuParamsRaw ? normalizeParams(gpuParamsRaw) : undefined
         cleaned.push({
           id,
           name,
@@ -247,6 +205,7 @@ export function loadPresetsFromFile(
             (entry as Preset).suggest_suffix ?? fallback.suggest_suffix ?? FALLBACK_SUFFIX
           ),
           params,
+          ...(gpu_params ? { gpu_params } : {}),
           ...(STORY_META[id] ?? {})
         })
       })
@@ -346,31 +305,16 @@ export function reencodeRisk(
   encoder: Encoder
 ): boolean {
   if (!probe || encoder === 'copy') return false
-  if (presetId === 'wechat' && encoder === 'libx264') return false
+  if (presetId === 'wechat' && (encoder === 'libx264' || encoder === 'gpu_h264')) return false
   return probe.isH264 || probe.bitRate < 20_000_000
 }
 
-export { estimateOutputMB, outputAudioKbps, outputDimensions, outputFps } from '../shared/ui-data'
+export {
+  estimateOutputMB,
+  formatParamSummary,
+  normalizeParams,
+  outputAudioKbps,
+  outputDimensions,
+  outputFps
+} from '../shared/ui-data'
 export type { EstimateSource } from '../shared/ui-data'
-
-export function formatParamSummary(
-  params: CompressParams,
-  outCfg: { mode: 'source' | 'custom'; subdir: string; suffix: string }
-): string {
-  const parts: string[] = []
-  if (params.encoder === 'copy') {
-    parts.push('无损直通 (copy)', '剥离附图与废流', 'hvc1 + faststart')
-  } else {
-    parts.push(params.encoder === 'libx265' ? 'x265' : 'x264')
-    parts.push(params.bit_depth)
-    parts.push(`CRF ${params.crf}`)
-    if (params.maxrate_enabled) parts.push(`限速 ${params.maxrate_mbps}M`)
-    if (params.fps === 'half') parts.push('帧率减半')
-    else if (params.fps !== 'source') parts.push(`${params.fps}fps`)
-    if (params.resolution !== 'source') parts.push(`上限 ${params.resolution}`)
-    parts.push(params.audio === 'copy' ? '音频直通' : params.audio.toUpperCase())
-  }
-  const dest = outCfg.mode === 'source' ? `源旁 ${outCfg.subdir || '_output'}/` : '自定义目录/'
-  const suffix = outCfg.suffix ? `*${outCfg.suffix}` : '*原名'
-  return `${parts.join(' · ')}  →  ${dest}${suffix}`
-}

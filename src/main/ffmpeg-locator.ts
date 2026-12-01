@@ -56,6 +56,7 @@ export async function locateFfmpeg(): Promise<{
         version: versionLine,
         has10BitX265: has10Bit,
         source: 'bundled',
+        gpu: null,
         message: has10Bit
           ? `内置 10-bit ffmpeg 已就绪 · ${versionLine}`
           : '内置 ffmpeg 已找到，但未检测到 libx265 10bit 能力'
@@ -79,6 +80,7 @@ export async function locateFfmpeg(): Promise<{
         version: versionLine,
         has10BitX265: has10Bit,
         source: 'path',
+        gpu: null,
         message: has10Bit
           ? `系统 PATH ffmpeg 已就绪 · ${versionLine}`
           : '系统 ffmpeg 可用，但缺少 10-bit libx265：预设 1 可能失败'
@@ -95,6 +97,7 @@ export async function locateFfmpeg(): Promise<{
       version: '',
       has10BitX265: false,
       source: 'missing',
+      gpu: null,
       message: '未找到 ffmpeg/ffprobe：请运行 npm run prepare:ffmpeg 或安装到系统 PATH'
     },
     tools: { ffmpeg: names.ffmpeg, ffprobe: names.ffprobe }

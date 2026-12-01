@@ -4,15 +4,24 @@ import type {
   CompressParams,
   Encoder,
   FpsMode,
+  GpuVendor,
   Preset,
   ResolutionMode,
   Speed
 } from './types'
+import {
+  gpuCodecOfEncoder,
+  gpuCodecLabel,
+  gpuSizeRatioForEncoder,
+  gpuVendorLabel
+} from './gpu-profiles'
 
 export const ENCODER_OPTIONS = [
-  { value: 'libx265', label: 'libx265 (H.265)' },
-  { value: 'libx264', label: 'libx264 (H.264)' },
-  { value: 'copy', label: '无损直通 (copy)' }
+  { value: 'libx265', label: 'H.265 · CPU' },
+  { value: 'libx264', label: 'H.264 · CPU' },
+  { value: 'gpu_hevc', label: 'H.265 · 显卡' },
+  { value: 'gpu_h264', label: 'H.264 · 显卡' },
+  { value: 'copy', label: '无损直通' }
 ] as const
 
 export const BITDEPTH_OPTIONS = [
@@ -77,12 +86,15 @@ export const STORY_META: Record<
 
 export function normalizeParams(raw: Partial<CompressParams> | null | undefined): CompressParams {
   const input = raw ?? {}
-  const encoder: Encoder = ['libx265', 'libx264', 'copy'].includes(String(input.encoder))
+  const encoder: Encoder = ['libx265', 'libx264', 'gpu_hevc', 'gpu_h264', 'copy'].includes(
+    String(input.encoder)
+  )
     ? (input.encoder as Encoder)
     : 'libx265'
   let bitDepth: BitDepth =
     input.bit_depth === '8bit' || input.bit_depth === '10bit' ? input.bit_depth : '10bit'
-  if (encoder === 'libx264') bitDepth = '8bit'
+  // H.264 无论 CPU 还是显卡都只有 8bit
+  if (encoder === 'libx264' || encoder === 'gpu_h264') bitDepth = '8bit'
   const speed: Speed = ['veryfast', 'fast', 'medium', 'slow'].includes(String(input.speed))
     ? (input.speed as Speed)
     : 'medium'
@@ -175,11 +187,14 @@ export function estimateOutputMB(item: EstimateSource, params: CompressParams): 
   const srcVideoKbps = Math.max(totalKbps * 0.5, totalKbps - srcAudio)
 
   let ratio: number
-  if (params.encoder === 'libx265') {
+  if (params.encoder === 'libx265' || params.encoder === 'gpu_hevc') {
     ratio = (item.isH264 ? 0.58 : 0.376) * Math.pow(0.885, params.crf - 28)
   } else {
     ratio = (item.isH264 ? 0.86 : 0.52) * Math.pow(0.895, params.crf - 25)
   }
+  // 同质量下显卡成品比 CPU 编码略大，按编码器倍率放大粗估
+  const gpuRatio = gpuSizeRatioForEncoder(params.encoder)
+  if (gpuRatio !== 1) ratio *= gpuRatio
   ratio *= SPEED_FACTOR[params.speed] ?? 1
   const outF = outputFps(item.fps, params.fps)
   if (item.fps > 0 && outF > 0 && outF < item.fps) ratio *= Math.pow(outF / item.fps, 0.65)
@@ -198,13 +213,20 @@ export function estimateOutputMB(item: EstimateSource, params: CompressParams): 
 
 export function formatParamSummary(
   params: CompressParams,
-  outCfg: { mode: 'source' | 'custom'; subdir: string; suffix: string }
+  outCfg: { mode: 'source' | 'custom'; subdir: string; suffix: string },
+  gpuVendor?: GpuVendor | null
 ): string {
   const parts: string[] = []
   if (params.encoder === 'copy') {
     parts.push('无损直通 (copy)', '剥离附图与废流', 'hvc1 + faststart')
   } else {
-    parts.push(params.encoder === 'libx265' ? 'x265' : 'x264')
+    const gpuCodec = gpuCodecOfEncoder(params.encoder)
+    if (gpuCodec) {
+      parts.push(`显卡 ${gpuCodecLabel(gpuCodec)}`)
+      if (gpuVendor) parts.push(gpuVendorLabel(gpuVendor))
+    } else {
+      parts.push(params.encoder === 'libx265' ? 'x265' : 'x264')
+    }
     parts.push(params.bit_depth)
     parts.push(`CRF ${params.crf}`)
     if (params.maxrate_enabled) parts.push(`限速 ${params.maxrate_mbps}M`)
@@ -224,7 +246,9 @@ export function isRiskItem(
 ): boolean {
   if (!params.anti_reencode) return false
   if (params.encoder === 'copy') return false
-  if (presetId === 'wechat' && params.encoder === 'libx264') return false
+  if (presetId === 'wechat' && (params.encoder === 'libx264' || params.encoder === 'gpu_h264')) {
+    return false
+  }
   return item.isH264 || item.bitrate < 20
 }
 

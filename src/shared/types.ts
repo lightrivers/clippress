@@ -1,4 +1,5 @@
-export type Encoder = 'libx265' | 'libx264' | 'copy'
+export type Encoder = 'libx265' | 'libx264' | 'gpu_hevc' | 'gpu_h264' | 'copy'
+export type GpuVendor = 'nvidia' | 'amd'
 export type BitDepth = '10bit' | '8bit'
 export type Speed = 'veryfast' | 'fast' | 'medium' | 'slow'
 export type FpsMode = 'source' | 'half' | '25' | '30' | '50' | '60'
@@ -31,6 +32,8 @@ export interface Preset {
   etaTag?: string
   summary?: string
   scene?: string
+  /** 显卡模式下的用户微调结果；为空时用 GPU_PRESET_OVERRIDES 的推荐值。 */
+  gpu_params?: CompressParams
 }
 
 export interface PresetFile {
@@ -193,6 +196,16 @@ export interface FfmpegStatus {
   has10BitX265: boolean
   source: 'bundled' | 'path' | 'missing'
   message: string
+  /** 显卡编码检测结果；null 表示仍在检测中。 */
+  gpu: GpuInfo | null
+}
+
+export interface GpuInfo {
+  vendor: GpuVendor | null
+  hevc: boolean
+  hevc10: boolean
+  h264: boolean
+  label: string
 }
 
 export interface AppSettings {
@@ -204,6 +217,8 @@ export interface AppSettings {
   openFolder: boolean
   preferFilename: boolean
   lastManualDate: string
+  /** 渲染进程的「CPU / 显卡」选择，下次启动保持。 */
+  accel: 'cpu' | 'gpu'
 }
 
 export interface StartupState {

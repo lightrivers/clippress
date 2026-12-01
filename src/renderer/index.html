@@ -35,6 +35,9 @@
         <button type="button" class="status-pill" id="b-ffmpeg-status" title="ffmpeg 状态">
           <span class="status-dot"></span><span class="status-text">检测中…</span>
         </button>
+        <button type="button" class="status-pill" id="b-gpu-status" data-tip="gpu_status" title="显卡编码状态">
+          <span class="status-dot"></span><span class="status-text">检测显卡…</span><i class="tip-i" aria-hidden="true">i</i>
+        </button>
         <button type="button" class="btn-soft" id="b-open-guide">使用指南</button>
       </div>
     </header>
@@ -46,6 +49,10 @@
 
         <div class="capsule-bar">
           <div class="capsule-left">
+            <div class="accel-seg" id="b-accel-seg" role="group" aria-label="编码方式">
+              <button type="button" id="b-accel-cpu" class="is-active" data-tip="accel_switch">CPU</button>
+              <button type="button" id="b-accel-gpu" data-tip="accel_switch">显卡</button>
+            </div>
             <span class="capsule-tag" id="b-cur-tag">当前配置</span>
             <span id="b-summary-text" class="capsule-summary mono"></span>
             <span class="tip-term" data-tip="output_mode" style="font-size: 11.5px; flex-shrink: 0;">原片零覆盖<i class="tip-i">i</i></span>
@@ -225,7 +232,7 @@
         <div class="drawer-group">
           <div class="drawer-label">
             <span class="tip-term" data-tip="encoder">编码器<i class="tip-i">i</i></span>
-            <button type="button" class="help-q" data-popover="what_is_faststart">?</button>
+            <button type="button" class="help-q" data-tip="gpu_encoder" title="显卡编码说明">?</button>
           </div>
           <select class="w-ctl" id="bw-encoder"></select>
         </div>
