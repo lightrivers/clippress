@@ -64,6 +64,8 @@ export interface FileProcessOptions {
   onProc?: Parameters<typeof runFfmpegProgress>[1]['onProc']
   tools?: ToolPaths
   fileTimes?: FileTimesAdapter
+  /** 显卡解码，默认开；传 false 强制 CPU 解码 */
+  hwDecode?: boolean
 }
 
 function removeQuiet(filePath: string | null | undefined): void {
@@ -203,20 +205,31 @@ export async function compressFile(options: {
     }
     await fsp.mkdir(path.dirname(dst), { recursive: true })
     removeQuiet(temp)
-    command = buildCompressCommand({
-      src,
-      tempOut: temp,
-      probe: srcProbe,
-      params,
-      dateMs: options.dateMs ?? null,
-      tools: options.tools
-    })
-    const run = await runFfmpegProgress(command, {
-      duration: srcProbe.duration,
-      onProgress: options.onProgress,
-      signal: options.signal,
-      onProc: options.onProc
-    })
+    const build = (hwDecode: boolean): string[] =>
+      buildCompressCommand({
+        src,
+        tempOut: temp,
+        probe: srcProbe,
+        params,
+        dateMs: options.dateMs ?? null,
+        tools: options.tools,
+        hwDecode
+      })
+    const runOnce = (cmd: string[]) =>
+      runFfmpegProgress(cmd, {
+        duration: srcProbe.duration,
+        onProgress: options.onProgress,
+        signal: options.signal,
+        onProc: options.onProc
+      })
+    // 先用显卡解码（快约一倍）；失败时去掉显卡解码重来一次
+    command = build(options.hwDecode !== false)
+    let run = await runOnce(command)
+    if (!run.stopped && run.code !== 0 && options.hwDecode !== false) {
+      removeQuiet(temp)
+      command = build(false)
+      run = await runOnce(command)
+    }
     if (run.stopped) {
       removeQuiet(temp)
       return {
