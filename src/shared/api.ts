@@ -20,7 +20,12 @@ import type {
   SourceCandidate,
   StartCompressResult,
   StartRecoveryResult,
-  StartupState
+  StartupState,
+  TrimFinishedPayload,
+  TrimKeyframesResult,
+  TrimProgressEvent,
+  TrimStartPayload,
+  TrimStartResult
 } from './types'
 
 export interface ClipPressApi {
@@ -46,6 +51,12 @@ export interface ClipPressApi {
   onRecoveryProgress(cb: (event: RecoveryProgressEvent) => void): () => void
   onRecoveryFinished(cb: (event: RecoveryFinishedPayload) => void): () => void
   listSources(dir: string, recursive: boolean): Promise<SourceCandidate[]>
+  /** 无损裁剪：主视频轨关键帧（秒），界面设点用 */
+  listTrimKeyframes(src: string): Promise<TrimKeyframesResult>
+  startTrim(payload: TrimStartPayload): Promise<TrimStartResult>
+  stopTrim(): Promise<void>
+  onTrimProgress(cb: (event: TrimProgressEvent) => void): () => void
+  onTrimFinished(cb: (event: TrimFinishedPayload) => void): () => void
   openOutput(request: OpenFolderRequest): Promise<void>
   revealPath(filePath: string): Promise<void>
   getFfmpegStatus(): Promise<FfmpegStatus>
