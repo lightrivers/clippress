@@ -1,11 +1,13 @@
+import fs from 'node:fs'
 import path from 'node:path'
-import { app, BrowserWindow, Menu, shell } from 'electron'
+import { app, BrowserWindow, Menu, screen, shell } from 'electron'
 import type { MenuItemConstructorOptions } from 'electron'
 import { createFfmpegRuntime } from './ffmpeg-runtime'
 import type { LocateEnv } from './ffmpeg-locator'
 import { abortAllJobs, pushFfmpegStatus, pushGpuInfo, registerIpc } from './ipc'
 import { Store } from './store'
 import { attachRendererTiming, markStartup } from './startup-timing'
+import { IPC } from '../shared/ipc'
 
 const APP_ID = 'io.github.lightrivers.clippress'
 
@@ -15,6 +17,62 @@ app.setName('ClipPress')
 app.setAppUserModelId(APP_ID)
 
 let mainWindow: BrowserWindow | null = null
+
+const DEFAULT_WINDOW_WIDTH = 1060
+const DEFAULT_WINDOW_HEIGHT = 700
+
+interface SavedWindowState {
+  x?: number
+  y?: number
+  width: number
+  height: number
+  maximized: boolean
+}
+
+function windowStateFile(): string {
+  return path.join(app.getPath('userData'), 'window-state.json')
+}
+
+/** 读取上次窗口位置/大小；坏文件或越界时回退到默认值，绝不让窗口跑到屏幕外。 */
+function loadWindowState(): SavedWindowState | null {
+  try {
+    const raw = JSON.parse(fs.readFileSync(windowStateFile(), 'utf-8')) as Partial<SavedWindowState>
+    const width = Math.min(4096, Math.max(880, Number(raw.width) || DEFAULT_WINDOW_WIDTH))
+    const height = Math.min(3000, Math.max(620, Number(raw.height) || DEFAULT_WINDOW_HEIGHT))
+    const x = Number.isFinite(raw.x) ? Math.round(Number(raw.x)) : undefined
+    const y = Number.isFinite(raw.y) ? Math.round(Number(raw.y)) : undefined
+    if (x != null && y != null) {
+      const visible = screen.getAllDisplays().some(({ workArea }) => {
+        const overlapW =
+          Math.min(x + width, workArea.x + workArea.width) - Math.max(x, workArea.x)
+        const overlapH =
+          Math.min(y + height, workArea.y + workArea.height) - Math.max(y, workArea.y)
+        return overlapW >= 120 && overlapH >= 80
+      })
+      if (!visible) return { width, height, maximized: raw.maximized === true }
+    }
+    return { x, y, width, height, maximized: raw.maximized === true }
+  } catch {
+    return null
+  }
+}
+
+function saveWindowState(win: BrowserWindow): void {
+  try {
+    const bounds = win.getNormalBounds()
+    const state: SavedWindowState = {
+      x: bounds.x,
+      y: bounds.y,
+      width: bounds.width,
+      height: bounds.height,
+      maximized: win.isMaximized()
+    }
+    fs.mkdirSync(path.dirname(windowStateFile()), { recursive: true })
+    fs.writeFileSync(windowStateFile(), JSON.stringify(state))
+  } catch {
+    // 窗口状态只是便利功能，写失败不影响主流程。
+  }
+}
 
 /** 定位候选目录所需的 Electron 环境信息（locator 本身不依赖 electron）。 */
 function locateEnv(): LocateEnv {
@@ -71,13 +129,19 @@ function buildMenu(): void {
 
 async function createWindow(): Promise<void> {
   markStartup('window:create-start')
+  const saved = loadWindowState()
   mainWindow = new BrowserWindow({
-    width: 1060,
-    height: 700,
+    width: saved?.width ?? DEFAULT_WINDOW_WIDTH,
+    height: saved?.height ?? DEFAULT_WINDOW_HEIGHT,
+    ...(saved?.x != null && saved?.y != null ? { x: saved.x, y: saved.y } : {}),
     minWidth: 880,
     minHeight: 620,
-    backgroundColor: '#F6F3EC',
+    backgroundColor: '#F5F2EE',
     title: 'ClipPress · 轻压影匣',
+    // 无边框 + 渲染层自绘顶栏：Windows 上不再出现原生标题栏/菜单黑条。
+    // thickFrame 保留系统缩放边框与阴影，窗口仍可从四边拖拽改变大小。
+    frame: false,
+    thickFrame: true,
     autoHideMenuBar: true,
     show: false,
     webPreferences: {
@@ -88,6 +152,33 @@ async function createWindow(): Promise<void> {
       spellcheck: false
     }
   })
+
+  const pushMaximized = (): void => {
+    if (!mainWindow || mainWindow.isDestroyed()) return
+    mainWindow.webContents.send(IPC.windowMaximized, mainWindow.isMaximized())
+  }
+  mainWindow.on('maximize', pushMaximized)
+  mainWindow.on('unmaximize', pushMaximized)
+  mainWindow.on('enter-full-screen', pushMaximized)
+  mainWindow.on('leave-full-screen', pushMaximized)
+
+  // 记住窗口位置/大小：移动、缩放、最大化后防抖落盘；关闭前再存一次。
+  let saveTimer: ReturnType<typeof setTimeout> | null = null
+  const saveSoon = (): void => {
+    if (saveTimer) clearTimeout(saveTimer)
+    saveTimer = setTimeout(() => {
+      if (mainWindow && !mainWindow.isDestroyed()) saveWindowState(mainWindow)
+    }, 300)
+  }
+  mainWindow.on('resize', saveSoon)
+  mainWindow.on('move', saveSoon)
+  mainWindow.on('maximize', saveSoon)
+  mainWindow.on('unmaximize', saveSoon)
+  mainWindow.on('close', () => {
+    if (mainWindow && !mainWindow.isDestroyed()) saveWindowState(mainWindow)
+  })
+
+  if (saved?.maximized) mainWindow.maximize()
 
   markStartup('window:created')
   attachRendererTiming(mainWindow)

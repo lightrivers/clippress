@@ -34,7 +34,15 @@ export const IPC = {
   revealPath: 'shell:reveal-path',
   gpuDetected: 'app:gpu-detected',
   ffmpegStatus: 'app:ffmpeg-status',
-  showError: 'app:show-error'
+  showError: 'app:show-error',
+  // 自绘顶栏的窗口控制（无边框窗口）
+  windowMinimize: 'window:minimize',
+  windowToggleMaximize: 'window:toggle-maximize',
+  windowClose: 'window:close',
+  windowIsMaximized: 'window:is-maximized',
+  windowMaximized: 'window:maximized',
+  appQuit: 'app:quit',
+  appToggleDevTools: 'app:toggle-devtools'
 } as const
 
 export type IpcChannel = (typeof IPC)[keyof typeof IPC]

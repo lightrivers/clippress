@@ -12,7 +12,7 @@
 </head>
 <body>
   <div class="app-shell" id="desktop-window">
-    <header class="topbar">
+    <header class="topbar" id="b-titlebar">
       <div class="brand-area">
         <div class="brand-seal" aria-hidden="true">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -39,9 +39,48 @@
         <button type="button" class="status-pill" id="b-gpu-status" data-tip="gpu_status" title="显卡编码状态">
           <span class="status-dot"></span><span class="status-text">检测显卡…</span><i class="tip-i" aria-hidden="true">i</i>
         </button>
-        <button type="button" class="btn-soft" id="b-open-guide">使用指南</button>
+        <button type="button" class="app-menu-btn" id="b-app-menu-btn" aria-haspopup="menu" aria-expanded="false" title="应用菜单" aria-label="应用菜单">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+            <line x1="4" y1="7" x2="20" y2="7" /><line x1="4" y1="12" x2="20" y2="12" /><line x1="4" y1="17" x2="20" y2="17" />
+          </svg>
+        </button>
+        <div class="win-controls" role="group" aria-label="窗口控制">
+          <button type="button" class="win-btn" id="b-win-min" title="最小化" aria-label="最小化">
+            <svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><line x1="2.5" y1="6" x2="9.5" y2="6" /></svg>
+          </button>
+          <button type="button" class="win-btn" id="b-win-max" title="最大化" aria-label="最大化">
+            <svg class="ico-max" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><rect x="2.5" y="2.5" width="7" height="7" rx="1" /></svg>
+            <svg class="ico-restore" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><rect x="2" y="3.6" width="6.4" height="6.4" rx="1" /><path d="M4.2 3.6V2h5.8v5.8H8.2" /></svg>
+          </button>
+          <button type="button" class="win-btn is-close" id="b-win-close" title="关闭" aria-label="关闭">
+            <svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><line x1="2.8" y1="2.8" x2="9.2" y2="9.2" /><line x1="9.2" y1="2.8" x2="2.8" y2="9.2" /></svg>
+          </button>
+        </div>
       </div>
     </header>
+
+    <div class="app-menu" id="b-app-menu" role="menu" aria-label="应用菜单">
+      <button type="button" class="app-menu-item" data-app-menu="open" role="menuitem">
+        <span>打开视频…</span><kbd>Ctrl+O</kbd>
+      </button>
+      <button type="button" class="app-menu-item" data-app-menu="drawer" role="menuitem">
+        <span>高级参数…</span><kbd>I</kbd>
+      </button>
+      <button type="button" class="app-menu-item" data-app-menu="guide" role="menuitem">
+        <span>使用指南</span>
+      </button>
+      <div class="app-menu-sep" role="separator"></div>
+      <button type="button" class="app-menu-item" data-app-menu="devtools" role="menuitem">
+        <span>开发者工具</span><kbd>Ctrl+Shift+I</kbd>
+      </button>
+      <button type="button" class="app-menu-item" data-app-menu="about" role="menuitem">
+        <span>关于 ClipPress</span>
+      </button>
+      <div class="app-menu-sep" role="separator"></div>
+      <button type="button" class="app-menu-item is-danger" data-app-menu="quit" role="menuitem">
+        <span>退出 ClipPress</span><kbd>Ctrl+Q</kbd>
+      </button>
+    </div>
 
     <div class="window-main">
       <!-- Tab 1 -->
