@@ -782,7 +782,9 @@ function renderCards(): void {
           item.progress >= 100
             ? `完成 · 省 ${saving}%`
             : sampling
-              ? `试压 ${Math.round(item.sampleProgress)}% · 粗估省 ${saving}%`
+              ? item.sampleProgress >= 1
+                ? `试压 ${Math.round(item.sampleProgress)}% · 粗估省 ${saving}%`
+                : `试压准备中 · 粗估省 ${saving}%`
               : rough
                 ? `粗估省 ${saving}%`
                 : `${item.checked ? '省约' : '预计省'} ${saving}%`

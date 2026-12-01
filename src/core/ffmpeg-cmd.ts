@@ -182,6 +182,10 @@ export function buildSampleCommand(options: {
     ...videoEncodeArgs(p, options.probe, tools),
     '-f',
     rawCodecFormat(p.encoder),
+    // 试压也要报进度：没有这一行，runFfmpegProgress 收不到任何 out_time，界面进度条一直是 0%
+    '-progress',
+    'pipe:1',
+    '-nostats',
     options.out
   ]
 }
