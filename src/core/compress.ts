@@ -206,17 +206,20 @@ export async function compressFile(options: {
   dst: string
   params: CompressParams
   dateMs?: number | null
+  /** 允许把输出写回原片路径（调用方已让用户确认「禁止覆盖原文件」关闭） */
+  allowReplaceSource?: boolean
 } & FileProcessOptions): Promise<CompressResult> {
   const src = path.resolve(options.src)
   const dst = path.resolve(options.dst)
   const params = normalizeParams(options.params)
+  const sameAsSource = path.normalize(src).toLowerCase() === path.normalize(dst).toLowerCase()
   let beforeSize = 0
   try {
     beforeSize = fs.statSync(src).size
   } catch {
     /* ignore */
   }
-  if (path.normalize(src).toLowerCase() === path.normalize(dst).toLowerCase()) {
+  if (sameAsSource && !options.allowReplaceSource) {
     return {
       ok: false,
       src,
@@ -229,7 +232,7 @@ export async function compressFile(options: {
       command: []
     }
   }
-  if (fs.existsSync(dst)) {
+  if (!sameAsSource && fs.existsSync(dst)) {
     return {
       ok: false,
       src,
@@ -348,6 +351,10 @@ export async function compressFile(options: {
         timeSync: {},
         command
       }
+    }
+    if (sameAsSource) {
+      // 用户明确关闭了覆盖保护并确认过：先删旧原片，再把校验通过的成品改名到位
+      await fsp.rm(dst, { force: true })
     }
     await fsp.rename(temp, dst)
     const afterSize = fs.statSync(dst).size

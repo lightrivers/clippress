@@ -137,22 +137,22 @@ export async function analyzeModeAFile(options: {
       item.dateSource = inner.source
       item.needsRemux = !headerConsistent(probe, inner.epochMs)
       item.detail = item.needsRemux
-        ? '容器内存在拍摄日期，但三层日期尚未完全对齐；将用 -c copy 无损重封装补写内部头。'
-        : '内部拍摄日期完好，接下来只需把系统文件时间对齐到拍摄时间。'
+        ? '视频内部有拍摄日期，但还没和系统文件时间对齐；会重新封装一次来补齐。'
+        : '视频内部拍摄日期完好，接下来只需把系统文件时间对齐到拍摄时间。'
     } else if (fn != null) {
       item.targetDate = fn
       item.dateSource = inner ? '文件名（内部=系统时间）' : '文件名时间戳'
       item.needsRemux = true
-      item.detail = '内部时间与系统时间相同、疑似被导出软件洗白；将按文件名时间戳无损补写三层日期。'
+      item.detail = '内部时间和系统时间都像导出当天，文件名里的日期更可靠；会按文件名补齐拍摄日期。'
     } else {
       item.targetDate = null
       item.dateSource = '—'
       item.needsRemux = false
       item.action = 'invalid'
       item.checked = false
-      item.status = '❌ 无内部时间/时间戳，请切到「原片双栏配对」或手动指定日期'
+      item.status = '❌ 找不到拍摄日期，请切到「双栏配对」或手动指定'
       item.warning = item.status
-      item.detail = '该成品既没有内部拍摄日期，文件名也没有可识别的时间戳，安全起见默认不勾选。'
+      item.detail = '这个成品既没有内部拍摄日期，文件名也没有可识别的时间戳，安全起见默认不勾选。'
       item.layers = layersFor(probe, null, item.fsCreation, item.fsModified)
       return item
     }
@@ -398,8 +398,8 @@ export async function scanModeB(options: RecoveryScanOptions): Promise<RecoveryI
           item.checked = true
           item.action = 'remux'
           item.needsRemux = true
-          item.status = '待无损补写内部头 + 同步时间'
-          item.detail = `已配对只读原片 ${path.basename(src)}，将无损写入 ${formatShanghai(sdate.epochMs)} 并原子替换。`
+          item.status = '待写入拍摄日期'
+          item.detail = `已配对只读原片 ${path.basename(src)}，将写入 ${formatShanghai(sdate.epochMs)}。`
         } else {
           item.status = '⚠ 原片没有可用拍摄时间'
           item.warning = item.status

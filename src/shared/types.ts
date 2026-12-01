@@ -4,7 +4,7 @@ export type BitDepth = '10bit' | '8bit'
 export type Speed = 'veryfast' | 'fast' | 'medium' | 'slow'
 export type FpsMode = 'source' | 'half' | '25' | '30' | '50' | '60'
 export type ResolutionMode = 'source' | '1080p' | '720p'
-export type AudioMode = 'copy' | 'aac192' | 'aac128'
+export type AudioMode = 'copy' | 'aac192' | 'aac128' | 'none'
 
 export interface CompressParams {
   encoder: Encoder
@@ -233,6 +233,11 @@ export interface AppSettings {
   lastManualDate: string
   /** 渲染进程的「CPU / 显卡」选择，下次启动保持。 */
   accel: 'cpu' | 'gpu'
+  /**
+   * 禁止覆盖原文件（默认开）。开启时同名输出自动改名，绝不覆盖；
+   * 关闭后若输出路径正好是原片本身，压片前会二次确认。
+   */
+  protectOriginal: boolean
 }
 
 export interface StartupState {
@@ -307,7 +312,7 @@ export interface CompressStartPayload {
   params: CompressParams
   settings: Pick<
     AppSettings,
-    'outputMode' | 'customDir' | 'subdir' | 'suffix' | 'openFolder'
+    'outputMode' | 'customDir' | 'subdir' | 'suffix' | 'openFolder' | 'protectOriginal'
   >
 }
 

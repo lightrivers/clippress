@@ -17,11 +17,11 @@ import {
 } from './gpu-profiles'
 
 export const ENCODER_OPTIONS = [
-  { value: 'libx265', label: 'H.265 · CPU' },
-  { value: 'libx264', label: 'H.264 · CPU' },
-  { value: 'gpu_hevc', label: 'H.265 · 显卡' },
-  { value: 'gpu_h264', label: 'H.264 · 显卡' },
-  { value: 'copy', label: '无损直通' }
+  { value: 'libx265', label: 'H.265 (CPU)' },
+  { value: 'libx264', label: 'H.264 (CPU)' },
+  { value: 'gpu_hevc', label: 'H.265 (显卡)' },
+  { value: 'gpu_h264', label: 'H.264 (显卡)' },
+  { value: 'copy', label: '无损直通（不重新编码）' }
 ] as const
 
 export const BITDEPTH_OPTIONS = [
@@ -30,10 +30,10 @@ export const BITDEPTH_OPTIONS = [
 ] as const
 
 export const SPEED_OPTIONS = [
-  { value: 'veryfast', label: 'veryfast' },
-  { value: 'fast', label: 'fast' },
-  { value: 'medium', label: 'medium' },
-  { value: 'slow', label: 'slow' }
+  { value: 'veryfast', label: '最快' },
+  { value: 'fast', label: '快' },
+  { value: 'medium', label: '均衡' },
+  { value: 'slow', label: '慢' }
 ] as const
 
 export const FPS_OPTIONS = [
@@ -47,14 +47,15 @@ export const FPS_OPTIONS = [
 
 export const RES_OPTIONS = [
   { value: 'source', label: '原分辨率' },
-  { value: '1080p', label: '1080p' },
-  { value: '720p', label: '720p' }
+  { value: '1080p', label: '上限 1080p' },
+  { value: '720p', label: '上限 720p' }
 ] as const
 
 export const AUDIO_OPTIONS = [
-  { value: 'copy', label: '直通' },
+  { value: 'copy', label: '直通（不转码）' },
   { value: 'aac192', label: 'AAC 192k' },
-  { value: 'aac128', label: 'AAC 128k' }
+  { value: 'aac128', label: 'AAC 128k' },
+  { value: 'none', label: '去掉音频' }
 ] as const
 
 export const STORY_META: Record<
@@ -65,21 +66,21 @@ export const STORY_META: Record<
     shortName: '日常瘦身',
     badge: '省约 62%',
     etaTag: '画质无感损失',
-    summary: 'x265 10bit · CRF 28 · 原帧率 · 音频直通',
+    summary: 'H.265 10bit · 视频质量 28 · 原帧率 · 音频直通',
     scene: 'Action 5 Pro / Mac 裁剪后的日常片批量瘦身'
   },
   archive: {
     shortName: '风景无损',
     badge: '0 画质损失',
     etaTag: '0.3 秒/条',
-    summary: '无损直通 · 剥离 720p 附图与废流 · hvc1 + faststart',
+    summary: '无损直通 · 剥离封面与冗余流 · 手机端秒开',
     scene: '高画质风景片入库群晖前快速清洗，手机端秒开秒拖'
   },
   wechat: {
     shortName: '微信分享',
     badge: '省约 85%',
     etaTag: '随手转发',
-    summary: 'x264 8bit · 限速 5Mbps · AAC 128k',
+    summary: 'H.264 8bit · 限速 5Mbps · AAC 128k',
     scene: '另存一份极轻分享版放 NAS，随时转发朋友圈不卡顿'
   }
 }
@@ -106,7 +107,7 @@ export function normalizeParams(raw: Partial<CompressParams> | null | undefined)
   )
     ? (input.resolution as ResolutionMode)
     : 'source'
-  const audio: AudioMode = ['copy', 'aac192', 'aac128'].includes(String(input.audio))
+  const audio: AudioMode = ['copy', 'aac192', 'aac128', 'none'].includes(String(input.audio))
     ? (input.audio as AudioMode)
     : 'copy'
   const crfRaw = Math.trunc(Number(input.crf))
@@ -165,6 +166,7 @@ export function outputFps(srcFps: number, mode: CompressParams['fps']): number {
 /** 成品音频码率 kbps */
 export function outputAudioKbps(src: Pick<EstimateSource, 'audioKbps' | 'hasAudio'>, audio: CompressParams['audio']): number {
   if (!src.hasAudio) return 0
+  if (audio === 'none') return 0
   if (audio === 'aac192') return 192
   if (audio === 'aac128') return 128
   return src.audioKbps > 0 ? src.audioKbps : 192
@@ -234,7 +236,13 @@ export function formatParamSummary(
     if (params.fps === 'half') parts.push('帧率减半')
     else if (params.fps !== 'source') parts.push(`${params.fps}fps`)
     if (params.resolution !== 'source') parts.push(`上限 ${params.resolution}`)
-    parts.push(params.audio === 'copy' ? '音频直通' : params.audio.toUpperCase())
+    parts.push(
+      params.audio === 'copy'
+        ? '音频直通'
+        : params.audio === 'none'
+          ? '无音频'
+          : params.audio.toUpperCase()
+    )
   }
   const dest = outCfg.mode === 'source' ? `源旁 ${outCfg.subdir || '_output'}/` : '自定义目录/'
   return `${parts.join(' · ')}  →  ${dest}${outCfg.suffix ? `*${outCfg.suffix}` : '*原名'}`
@@ -262,4 +270,127 @@ export function dirNameOf(filePath: string): string {
   const normalized = String(filePath || '').replace(/[\\/]+$/, '')
   const idx = Math.max(normalized.lastIndexOf('/'), normalized.lastIndexOf('\\'))
   return idx > 0 ? normalized.slice(0, idx) : normalized
+}
+
+/* ------------------------------------------------------------------ */
+/* 1.2.0 交互重做用的纯函数（界面与测试共用）                            */
+/* ------------------------------------------------------------------ */
+
+/** 视频质量滑块右侧的人话提示；数字越小越清晰。 */
+export function crfHint(crf: number): string {
+  const v = Number.isFinite(crf) ? crf : 28
+  if (v <= 20) return '画质极高'
+  if (v <= 25) return '高质量'
+  if (v <= 30) return '推荐'
+  if (v <= 34) return '省空间'
+  return '极小体积'
+}
+
+export function audioLabel(audio: CompressParams['audio']): string {
+  if (audio === 'copy') return '音频直通'
+  if (audio === 'none') return '无音频'
+  return audio === 'aac192' ? 'AAC 192k' : 'AAC 128k'
+}
+
+/** 配置条上的关键芯片，最多 5 个：编码 / 色深 / 分辨率 / 帧率 / 音频。 */
+export function paramChips(params: CompressParams): string[] {
+  if (params.encoder === 'copy') return ['无损直通', '不重新编码', '剥离封面与冗余流']
+  const codec: string =
+    params.encoder === 'libx265' || params.encoder === 'gpu_hevc' ? 'H.265' : 'H.264'
+  const chips = [codec, params.bit_depth]
+  chips.push(params.resolution === 'source' ? '原分辨率' : `上限 ${params.resolution}`)
+  chips.push(
+    params.fps === 'source'
+      ? '原帧率'
+      : params.fps === 'half'
+        ? '帧率减半'
+        : `帧率 ${params.fps}fps`
+  )
+  chips.push(audioLabel(params.audio))
+  return chips
+}
+
+/** 预设卡上的 3 个芯片：编码 / 分辨率·帧率 / 音频。 */
+export function presetChips(params: CompressParams): string[] {
+  if (params.encoder === 'copy') return ['无损直通', '原分辨率 · 原帧率', '音频直通']
+  const codec: string =
+    params.encoder === 'libx265' || params.encoder === 'gpu_hevc' ? 'H.265' : 'H.264'
+  const res = params.resolution === 'source' ? '原分辨率' : `上限 ${params.resolution}`
+  const fps =
+    params.fps === 'source' ? '原帧率' : params.fps === 'half' ? '帧率减半' : `${params.fps}fps`
+  return [`${codec} ${params.bit_depth}`, `${res} · ${fps}`, audioLabel(params.audio)]
+}
+
+/** 3840×2160 → 4K；用于队列卡的原素材信息。 */
+export function resolutionTag(width: number, height: number): string {
+  const w = Number.isFinite(width) ? width : 0
+  const h = Number.isFinite(height) ? height : 0
+  if (w >= 7680 || h >= 4320) return '8K'
+  if (w >= 3840 || h >= 2160) return '4K'
+  if (w >= 2720 || h >= 1530) return '2.7K'
+  if (w >= 1920 || h >= 1080) return '1080p'
+  if (w >= 1280 || h >= 720) return '720p'
+  return w > 0 && h > 0 ? `${w}×${h}` : '—'
+}
+
+/** 队列卡里的时长：不足 1 小时用 mm:ss，超过用 h:mm:ss。 */
+export function formatDurationShort(seconds: number): string {
+  const total = Math.max(0, Math.round(Number.isFinite(seconds) ? seconds : 0))
+  const h = Math.floor(total / 3600)
+  const m = Math.floor((total % 3600) / 60)
+  const s = total % 60
+  const pad = (n: number): string => (n < 10 ? `0${n}` : String(n))
+  return h > 0 ? `${h}:${pad(m)}:${pad(s)}` : `${pad(m)}:${pad(s)}`
+}
+
+export interface OutputLayout {
+  mode: 'source' | 'custom'
+  dir: string
+  subdir: string
+  suffix: string
+}
+
+function normalizeDir(value: string): string {
+  return String(value || '')
+    .replace(/\\/g, '/')
+    .replace(/\/+$/, '')
+    .toLowerCase()
+}
+
+function sanitizeSuffixLoose(value: string): string {
+  return String(value || '')
+    .replace(/[\\/:*?"<>|\r\n\t]/g, '')
+    .trim()
+}
+
+const KEEP_EXT = new Set(['mp4', 'mov', 'm4v'])
+
+/** 输出目录（不碰文件系统，渲染进程可用）。 */
+export function outputDirOf(src: string, out: Pick<OutputLayout, 'mode' | 'dir' | 'subdir'>): string {
+  if (out.mode === 'custom') return String(out.dir || '')
+  const base = dirNameOf(src)
+  const sub = String(out.subdir || '')
+    .trim()
+    .replace(/^[\\/]+|[\\/]+$/g, '')
+  return sub ? `${base}/${sub}` : base
+}
+
+/**
+ * 关闭「禁止覆盖原文件」后，这次输出是否正好会覆盖原片本身。
+ * 默认安全：开启保护时永远返回 false（同名会改成 `名字 (1)`）。
+ */
+export function wouldOverwriteSource(
+  src: string,
+  out: OutputLayout,
+  protectOriginal: boolean
+): boolean {
+  if (protectOriginal) return false
+  if (sanitizeSuffixLoose(out.suffix) !== '') return false
+  const name = fileNameOf(src)
+  const ext = /\.([^.\\/]+)$/.exec(name)?.[1]?.toLowerCase() ?? ''
+  const outExt = KEEP_EXT.has(ext) ? ext : 'mp4'
+  const sameExt = outExt === ext
+  if (!sameExt) return false
+  if (normalizeDir(outputDirOf(src, out)) !== normalizeDir(dirNameOf(src))) return false
+  return true
 }

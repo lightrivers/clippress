@@ -2,23 +2,14 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { app } from 'electron'
 import type { AppSettings, Preset } from '../shared/types'
+import { DEFAULT_SETTINGS, mergeSettings } from '../shared/settings'
 import {
   clonePresets,
   loadPresetsFromFile,
   savePresetsToFile
 } from '../core/presets'
 
-export const DEFAULT_SETTINGS: AppSettings = {
-  outputMode: 'source',
-  customDir: '',
-  subdir: '_output',
-  suffix: '_REC',
-  includeSubdir: true,
-  openFolder: true,
-  preferFilename: true,
-  lastManualDate: '',
-  accel: 'cpu'
-}
+export { DEFAULT_SETTINGS }
 
 function userDataFile(name: string): string {
   return path.join(app.getPath('userData'), name)
@@ -42,21 +33,11 @@ export class Store {
 
   private loadSettings(): AppSettings {
     try {
-      if (!fs.existsSync(this.settingsPath)) return { ...DEFAULT_SETTINGS }
+      if (!fs.existsSync(this.settingsPath)) return mergeSettings(null)
       const raw = JSON.parse(fs.readFileSync(this.settingsPath, 'utf-8')) as Partial<AppSettings>
-      return {
-        ...DEFAULT_SETTINGS,
-        ...raw,
-        outputMode: raw.outputMode === 'custom' ? 'custom' : 'source',
-        subdir: String(raw.subdir || DEFAULT_SETTINGS.subdir),
-        suffix: String(raw.suffix ?? DEFAULT_SETTINGS.suffix),
-        includeSubdir: raw.includeSubdir !== false,
-        openFolder: raw.openFolder !== false,
-        preferFilename: raw.preferFilename !== false,
-        accel: raw.accel === 'gpu' ? 'gpu' : 'cpu'
-      }
+      return mergeSettings(raw)
     } catch {
-      return { ...DEFAULT_SETTINGS }
+      return mergeSettings(null)
     }
   }
 
