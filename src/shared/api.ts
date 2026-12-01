@@ -35,6 +35,11 @@ export interface ClipPressApi {
   scanPaths(paths: string[], recursive: boolean): Promise<ScanResult>
   probeFiles(paths: string[]): Promise<CompressItem[]>
   getPathForFile(file: File): string
+  /**
+   * 本地绝对路径 → `file://` URL（`<video src>` 用）。
+   * contextIsolation 下渲染进程没有 node:url，只能由 preload 暴露，绝不为此关掉安全开关。
+   */
+  pathToFileURL(filePath: string): string
   saveSettings(settings: Partial<AppSettings>): Promise<AppSettings>
   savePresets(presets: Preset[]): Promise<Preset[]>
   resetPresets(): Promise<Preset[]>

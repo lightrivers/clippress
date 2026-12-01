@@ -9,7 +9,9 @@ import type {
   GpuVendor,
   Preset,
   RecoveryItem,
-  SourceCandidate
+  SourceCandidate,
+  TrimFinishedPayload,
+  TrimSnap
 } from '../shared/types'
 import {
   AUDIO_OPTIONS,
@@ -42,6 +44,24 @@ import {
   setDynamicHelp
 } from './help'
 import { formatThreeLayerPreview, parseSmartDateInput } from '../shared/smart-date'
+import {
+  clampSeconds,
+  formatSpan,
+  formatTimecode,
+  keyframeErrorText,
+  keyframeJumpTolerance,
+  nudgeSeconds,
+  previewTrim,
+  resolveTrimOutDir,
+  snapLabel,
+  stepToKeyframe,
+  TRIM_STEP_SEC,
+  trimKeyAction,
+  trimStartBlocker,
+  type TrimGateInput,
+  type TrimKeyAction,
+  type TrimPreview
+} from '../shared/trim-ui'
 
 declare global {
   interface Window {
@@ -128,7 +148,55 @@ const $ = {
   prevLocal: el<HTMLSpanElement>('b-prev-local'),
   srcFname: el<HTMLElement>('b-src-fname'),
   srcList: el<HTMLDivElement>('b-src-list'),
-  particles: el<HTMLDivElement>('b-toasts')
+  particles: el<HTMLDivElement>('b-toasts'),
+
+  /* ---- 无损裁剪页 ---- */
+  panelTrim: el<HTMLDivElement>('panel-trim'),
+  dockTab3: el<HTMLDivElement>('b-dock-tab3'),
+  trimDrop: el<HTMLDivElement>('b-trim-drop'),
+  trimEmpty: el<HTMLDivElement>('b-trim-empty'),
+  trimList: el<HTMLDivElement>('b-trim-list'),
+  trimCount: el<HTMLSpanElement>('b-trim-count'),
+  trimCapsule: el<HTMLSpanElement>('b-trim-capsule'),
+  trimPlayerEmpty: el<HTMLDivElement>('b-trim-player-empty'),
+  trimVideo: el<HTMLVideoElement>('b-trim-video'),
+  trimPlayerTag: el<HTMLSpanElement>('b-trim-player-tag'),
+  trimTrack: el<HTMLDivElement>('b-trim-track'),
+  trimRange: el<HTMLDivElement>('b-trim-range'),
+  trimPlayed: el<HTMLDivElement>('b-trim-played'),
+  trimKfLayer: el<HTMLDivElement>('b-trim-kf-layer'),
+  trimMarkIn: el<HTMLDivElement>('b-trim-mark-in'),
+  trimMarkOut: el<HTMLDivElement>('b-trim-mark-out'),
+  trimHead: el<HTMLDivElement>('b-trim-head'),
+  trimT0: el<HTMLSpanElement>('b-trim-t0'),
+  trimT1: el<HTMLSpanElement>('b-trim-t1'),
+  trimKfCount: el<HTMLSpanElement>('b-trim-kf-count'),
+  trimPlay: el<HTMLButtonElement>('b-trim-play'),
+  trimIn: el<HTMLButtonElement>('b-trim-in'),
+  trimOut: el<HTMLButtonElement>('b-trim-out'),
+  trimKfPrev: el<HTMLButtonElement>('b-trim-kf-prev'),
+  trimKfNext: el<HTMLButtonElement>('b-trim-kf-next'),
+  trimMinus: el<HTMLButtonElement>('b-trim-minus'),
+  trimPlus: el<HTMLButtonElement>('b-trim-plus'),
+  trimSnap: el<HTMLDivElement>('b-trim-snap'),
+  trimNow: el<HTMLElement>('b-trim-now'),
+  trimInV: el<HTMLElement>('b-trim-in-v'),
+  trimOutV: el<HTMLElement>('b-trim-out-v'),
+  trimSnapV: el<HTMLElement>('b-trim-snap-v'),
+  trimDurV: el<HTMLElement>('b-trim-dur-v'),
+  trimKfV: el<HTMLElement>('b-trim-kf-v'),
+  trimRestore: el<HTMLInputElement>('b-trim-restore'),
+  trimOutdir: el<HTMLInputElement>('b-trim-outdir'),
+  trimAddFiles: el<HTMLButtonElement>('b-trim-add-files'),
+  trimAddFolder: el<HTMLButtonElement>('b-trim-add-folder'),
+  trimClear: el<HTMLButtonElement>('b-trim-clear'),
+  trimOutdirBrowse: el<HTMLButtonElement>('b-trim-outdir-browse'),
+  trimOutdirReset: el<HTMLButtonElement>('b-trim-outdir-reset'),
+  trimHint: el<HTMLDivElement>('b-trim-hint'),
+  trimDone: el<HTMLDivElement>('b-trim-done'),
+  trimDonePath: el<HTMLElement>('b-trim-done-path'),
+  trimStart: el<HTMLButtonElement>('b-trim-start'),
+  trimStop: el<HTMLButtonElement>('b-trim-stop')
 }
 
 interface UiState {
@@ -143,7 +211,7 @@ interface UiState {
   outputDir: string
   selectedA: string
   selectedB: string
-  tab: 'compress' | 'recovery'
+  tab: 'compress' | 'recovery' | 'trim'
   recoveryMode: 'A' | 'B'
   running: boolean
   recoveryRunning: boolean
@@ -193,6 +261,54 @@ const state: UiState = {
   accel: 'cpu',
   lastManualDate: '',
   dateCtx: null
+}
+
+/* ------------------------------------------------------------------ */
+/* 无损裁剪页状态                                                       */
+/* ------------------------------------------------------------------ */
+
+interface TrimState {
+  /** 裁剪页自己的队列：复用压制列表的卡片组件，但只单选一条 */
+  queue: CompressItem[]
+  selectedId: string
+  /** 主视频轨的关键帧（秒，升序），由 listTrimKeyframes 拿回来 */
+  keyframes: number[]
+  /** 源时长（优先用 ffprobe 的值，读不到时退回 <video> 的 duration） */
+  duration: number
+  inSec: number
+  outSec: number
+  snap: TrimSnap
+  /** 复选框：裁剪后按模式 A 恢复拍摄日期（一期默认勾选） */
+  restoreDate: boolean
+  /** 自定义输出目录；空串表示默认「原片同级 _裁剪」 */
+  customOutDir: string
+  keyframesLoading: boolean
+  keyframesError: string
+  running: boolean
+  percent: number
+  finished: TrimFinishedPayload | null
+  error: string
+  /** 最近一次成功的成品路径（「打开输出文件夹」用） */
+  lastOutPath: string
+}
+
+const trim: TrimState = {
+  queue: [],
+  selectedId: '',
+  keyframes: [],
+  duration: 0,
+  inSec: 0,
+  outSec: 0,
+  snap: 'prev',
+  restoreDate: true,
+  customOutDir: '',
+  keyframesLoading: false,
+  keyframesError: '',
+  running: false,
+  percent: 0,
+  finished: null,
+  error: '',
+  lastOutPath: ''
 }
 
 function currentPreset(): Preset {
@@ -292,7 +408,7 @@ function renderGpuStatus(): void {
 
 function updateAccelControls(): void {
   const available = gpuAvailable()
-  const locked = state.running || state.recoveryRunning
+  const locked = state.running || state.recoveryRunning || trim.running
   $.accelCpu.classList.toggle('is-active', state.accel === 'cpu')
   $.accelGpu.classList.toggle('is-active', state.accel === 'gpu')
   $.accelCpu.setAttribute('aria-pressed', String(state.accel === 'cpu'))
@@ -331,7 +447,7 @@ function keepUserMotion(target: CompressParams, current: CompressParams): Compre
 }
 
 function setAccel(mode: 'cpu' | 'gpu', notify = true): void {
-  if (state.running || state.recoveryRunning) {
+  if (state.running || state.recoveryRunning || trim.running) {
     if (notify) toast('正在处理，等这一批结束再切换编码方式')
     return
   }
@@ -731,7 +847,13 @@ async function runSampler(): Promise<void> {
   if (samplerBusy) return
   samplerBusy = true
   try {
-    while (!state.running && !state.recoveryRunning && state.ffmpeg?.ready && !state.ffmpeg.pending) {
+    while (
+      !state.running &&
+      !state.recoveryRunning &&
+      !trim.running &&
+      state.ffmpeg?.ready &&
+      !state.ffmpeg.pending
+    ) {
       const key = paramKey()
       const item = state.queue.find((entry) => needsSample(entry, key))
       if (!item) break
@@ -765,6 +887,9 @@ async function runSampler(): Promise<void> {
   } finally {
     samplerBusy = false
     samplingKey = ''
+    // 试压结束要让「开始无损裁剪 / 开始批量处理」的禁用原因跟着更新，
+    // 否则最后一次 renderCards() 是在 samplerBusy 仍为 true 时算的，按钮会一直灰着。
+    updateStartButtons()
   }
   // 试压期间参数又变了：再排一次
   if (!state.running && state.queue.some((entry) => needsSample(entry, paramKey()))) scheduleSampling()
@@ -871,7 +996,7 @@ function renderCards(): void {
 
   $.queueCount.textContent = isEmpty ? '队列空' : `共 ${state.queue.length} 条，选中 ${checked} 条`
   updateStartButtons()
-  if (state.tab === 'compress' && !state.running && !state.recoveryRunning) {
+  if (state.tab === 'compress' && !state.running && !state.recoveryRunning && !trim.running) {
     if (!isEmpty && checked > 0) {
       $.runLabel.textContent = `选中 ${checked} 条 · 预计 ${sumIn.toFixed(1)} MB → ${sumOut.toFixed(1)} MB${roughCount ? `（${roughCount} 条粗估，试压中）` : ''}`
       $.runStat.textContent = `省 ${Math.max(0, sumIn - sumOut).toFixed(1)} MB`
@@ -888,13 +1013,29 @@ function updateStartButtons(): void {
   $.startBtn.disabled =
     state.running ||
     state.recoveryRunning ||
+    trim.running ||
     state.queue.length === 0 ||
     checked === 0 ||
     !state.ffmpeg?.ready ||
     Boolean(state.ffmpeg?.pending)
   $.stopBtn.disabled = !state.running
   $.stopRecoverBtn.disabled = !state.recoveryRunning
+  // 恢复页的两个开始按钮同样让位给正在跑的裁剪（引擎里 trim 与 recovery 互斥）
+  const recoveryStartBtns = [
+    el<HTMLButtonElement>('b-a-run'),
+    el<HTMLButtonElement>('b-b-run')
+  ]
+  recoveryStartBtns.forEach((button) => {
+    button.disabled = trim.running
+    button.title = trim.running ? '正在无损裁剪，等这一条结束再开始恢复日期' : ''
+  })
+  $.startBtn.title = trim.running
+    ? '正在无损裁剪，等这一条结束再开始压片'
+    : state.ffmpeg?.pending
+      ? '正在检测 ffmpeg，请稍候'
+      : '开始批量处理（Ctrl/⌘ + Enter）'
   updateAccelControls()
+  updateTrimControls()
 }
 
 async function addPaths(paths: string[]): Promise<void> {
@@ -1299,11 +1440,730 @@ async function openSourceModal(id: string): Promise<void> {
 }
 
 /* ------------------------------------------------------------------ */
+/* 无损裁剪                                                            */
+/* ------------------------------------------------------------------ */
+
+function trimSelected(): CompressItem | undefined {
+  return trim.queue.find((item) => item.id === trim.selectedId)
+}
+
+/** 界面上的「吸附后实际入点 / 时长」：与引擎同一套语义（等价性由单测守住）。 */
+function trimPreview(): TrimPreview {
+  return previewTrim({
+    startSec: trim.inSec,
+    endSec: trim.outSec,
+    snap: trim.snap,
+    keyframes: trim.keyframes,
+    durationSec: trim.duration
+  })
+}
+
+function trimGateInput(): TrimGateInput {
+  return {
+    ffmpeg: state.ffmpeg ? { ready: state.ffmpeg.ready, pending: state.ffmpeg.pending } : null,
+    compressRunning: state.running,
+    recoveryRunning: state.recoveryRunning,
+    estimateRunning: samplerBusy,
+    trimRunning: trim.running,
+    hasSelection: Boolean(trimSelected()),
+    keyframesReady: !trim.keyframesLoading && !trim.keyframesError && trim.keyframes.length > 0,
+    keyframesError: trim.keyframesError,
+    preview: trimPreview()
+  }
+}
+
+/** 开始按钮的禁用原因；空串表示可以开始。 */
+function trimBlocker(): string {
+  return trimStartBlocker(trimGateInput())
+}
+
+function trimPercentOf(seconds: number): number {
+  if (!(trim.duration > 0)) return 0
+  return Math.min(100, Math.max(0, (seconds / trim.duration) * 100))
+}
+
+function renderTrimList(): void {
+  const isEmpty = trim.queue.length === 0
+  $.trimEmpty.classList.toggle('is-visible', isEmpty)
+  $.trimList.classList.toggle('is-hidden', isEmpty)
+  if (!isEmpty) {
+    $.trimList.innerHTML = trim.queue
+      .map((item) => {
+        const selected = item.id === trim.selectedId
+        const running = trim.running && selected
+        const progress = running
+          ? `<div class="clip-progress"><div class="clip-progress-fill" data-trim-fill="${escapeHtml(item.id)}" style="width:${trim.percent}%"></div></div>`
+          : ''
+        return (
+          `<div class="clip-card${selected ? ' is-ok' : ''}" data-trim-card="${escapeHtml(item.id)}">` +
+          '<div class="clip-main" style="grid-template-columns:18px 1fr">' +
+          `<span class="warm-check${selected ? ' is-checked' : ''}">${selected ? '✓' : ''}</span>` +
+          `<div style="min-width:0"><div class="clip-title">${escapeHtml(item.name)}</div>` +
+          `<div class="clip-meta"><span>${escapeHtml(item.codec || '—')} · ${item.bitDepth}bit</span>` +
+          `<span>${formatTimecode(item.duration)}</span><span>${formatMB(sizeMB(item.size))}</span></div></div>` +
+          '</div>' +
+          progress +
+          '</div>'
+        )
+      })
+      .join('')
+    $.trimList.querySelectorAll<HTMLDivElement>('[data-trim-card]').forEach((card) => {
+      card.addEventListener('click', () => {
+        if (trim.running) return
+        const id = card.dataset.trimCard ?? ''
+        if (id && id !== trim.selectedId) void selectTrimItem(id)
+      })
+    })
+  }
+  $.trimCount.textContent = isEmpty
+    ? '单选一条 · 点卡片即载入播放器'
+    : `共 ${trim.queue.length} 条 · 已选 ${trim.selectedId ? 1 : 0} 条`
+}
+
+/** 进度只改那一条卡片里的细进度条，不重绘整张列表。 */
+function updateTrimCardProgress(): void {
+  const fill = $.trimList.querySelector<HTMLElement>('[data-trim-fill]')
+  if (fill) fill.style.width = `${trim.percent}%`
+}
+
+function updateTrimPlayhead(): void {
+  const now = $.trimVideo.currentTime || 0
+  const ratio = trimPercentOf(now)
+  $.trimHead.style.left = `${ratio}%`
+  $.trimPlayed.style.width = `${ratio}%`
+  $.trimNow.textContent = formatTimecode(now)
+  $.trimTrack.setAttribute('aria-valuenow', now.toFixed(1))
+}
+
+function renderTrimStage(): void {
+  const item = trimSelected()
+  const preview = trimPreview()
+  const hasItem = Boolean(item)
+  const duration = trim.duration > 0 ? trim.duration : 0
+
+  // 顶部摘要：文件信息 + 吸附后的实际区间
+  if (!item) {
+    $.trimCapsule.textContent = '选中左侧一条视频开始'
+  } else if (!preview.ok) {
+    $.trimCapsule.textContent = `${item.name} · ${preview.reason}`
+  } else {
+    const gap = preview.snapped
+      ? `（入点被吸 ${formatSpan(Math.abs(preview.shiftSec))}${preview.shiftSec < 0 ? '，多留画面' : '，丢掉入点前画面'}）`
+      : '（入点正好在关键帧上）'
+    $.trimCapsule.textContent = `${item.name} · 吸附后 ${formatTimecode(preview.startSec)} → ${formatTimecode(
+      preview.endSec
+    )} · 时长 ${formatTimecode(preview.durationSec)}${gap}`
+  }
+
+  // 读数
+  $.trimInV.textContent = formatTimecode(trim.inSec)
+  $.trimOutV.textContent = formatTimecode(trim.outSec)
+  $.trimSnapV.textContent = preview.ok ? formatTimecode(preview.startSec) : '—'
+  $.trimDurV.textContent = preview.ok ? formatTimecode(preview.durationSec) : '—'
+  // 关键帧数（读取失败时显示失败原因，而不是永远「读取中」）
+  $.trimKfV.textContent = trim.keyframes.length ? `${trim.keyframes.length} 个` : '—'
+  $.trimT0.textContent = '00:00.0'
+  $.trimT1.textContent = formatTimecode(duration)
+  const kfText = trim.keyframesLoading
+    ? '关键帧读取中…'
+    : trim.keyframesError
+      ? keyframeErrorText(trim.keyframesError)
+      : trim.keyframes.length
+        ? `关键帧 ${trim.keyframes.length} 个`
+        : '关键帧 —'
+  $.trimKfCount.textContent = kfText
+  $.trimKfCount.title = kfText
+  $.trimTrack.setAttribute('aria-valuemax', duration ? duration.toFixed(1) : '0')
+  updateTrimPlayhead()
+
+  // 时间轴：入点/出点标记与区间带
+  const inRatio = trimPercentOf(trim.inSec)
+  const outRatio = trimPercentOf(trim.outSec)
+  $.trimMarkIn.style.left = `${inRatio}%`
+  $.trimMarkOut.style.left = `${outRatio}%`
+  $.trimRange.style.left = `${inRatio}%`
+  $.trimRange.style.width = `${Math.max(0, outRatio - inRatio)}%`
+
+  // 关键帧刻度（可省略，这里画出来只是让「吸到哪」有据可依）
+  $.trimKfLayer.innerHTML = trim.keyframes
+    .map((time) => {
+      const ratio = trimPercentOf(time)
+      return `<span class="trim-kf-tick" style="left:${ratio}%"></span>`
+    })
+    .join('')
+
+  // 播放器角标
+  if (item) {
+    $.trimPlayerTag.textContent = `${item.name} · ${item.width}×${item.height} · ${Math.round(
+      item.fps
+    )}fps · ${formatMB(sizeMB(item.size))}`
+  } else {
+    $.trimPlayerTag.textContent = '—'
+  }
+
+  // 吸附方向二选一
+  $.trimSnap.querySelectorAll<HTMLButtonElement>('[data-snap]').forEach((button) => {
+    const active = button.dataset.snap === trim.snap
+    button.classList.toggle('is-active', active)
+    button.setAttribute('aria-pressed', String(active))
+    button.title = snapLabel(active ? trim.snap : (button.dataset.snap as TrimSnap))
+  })
+
+  $.trimPlay.textContent = $.trimVideo.paused ? '▶ 播放' : '⏸ 暂停'
+  const locked = !hasItem || trim.running
+  ;[
+    $.trimPlay,
+    $.trimIn,
+    $.trimOut,
+    $.trimKfPrev,
+    $.trimKfNext,
+    $.trimMinus,
+    $.trimPlus
+  ].forEach((button) => {
+    button.disabled = locked
+  })
+  $.trimSnap.querySelectorAll<HTMLButtonElement>('[data-snap]').forEach((button) => {
+    button.disabled = locked
+  })
+  $.trimRestore.disabled = trim.running
+  $.trimOutdir.disabled = trim.running
+  updateTrimOutdir()
+  updateTrimControls()
+  updateTrimDock()
+}
+
+function updateTrimControls(): void {
+  const blocker = trimBlocker()
+  $.trimStart.disabled = blocker !== ''
+  $.trimStop.disabled = !trim.running
+  $.trimStart.title = blocker || '开始无损裁剪（Ctrl/⌘ + Enter）'
+  $.trimStop.title = trim.running ? '停止并清理临时文件' : '当前没有裁剪任务'
+  // 裁剪进行中，队列与输出目录的操作一并锁住，避免「点了没反应」
+  ;[
+    $.trimAddFiles,
+    $.trimAddFolder,
+    $.trimClear,
+    $.trimOutdirBrowse,
+    $.trimOutdirReset
+  ].forEach((button) => {
+    button.disabled = trim.running
+    button.title = trim.running ? '正在裁剪，等这一条结束再操作' : ''
+  })
+
+  let text: string
+  let tone: 'muted' | 'busy' | 'error' = 'muted'
+  if (trim.error) {
+    text = `✕ ${trim.error}`
+    tone = 'error'
+  } else if (trim.running) {
+    text = `正在无损裁剪：${trimSelected()?.name ?? ''} ${Math.round(
+      trim.percent
+    )}%（点「停止」可中断，临时文件会自动清理）`
+    tone = 'busy'
+  } else if (blocker) {
+    text = blocker
+  } else {
+    const preview = trimPreview()
+    if (!preview.ok) {
+      text = preview.reason
+      tone = 'error'
+    } else {
+      const parts = [
+        `吸附后区间 ${formatTimecode(preview.startSec)} → ${formatTimecode(preview.endSec)} · 共 ${formatSpan(
+          preview.durationSec
+        )}`
+      ]
+      if (preview.snapped) {
+        parts.push(
+          `入点被吸 ${formatSpan(Math.abs(preview.shiftSec))}${
+            preview.shiftSec < 0 ? '（往前，多留画面）' : '（往后，丢掉入点前画面）'
+          }`
+        )
+      } else {
+        parts.push('入点正好落在关键帧上')
+      }
+      parts.push(trim.restoreDate ? '完成后补齐三层拍摄日期' : '不恢复拍摄日期')
+      text = parts.join(' · ')
+    }
+  }
+  $.trimHint.textContent = text
+  $.trimHint.title = text
+  $.trimHint.classList.toggle('is-busy', tone === 'busy')
+  $.trimHint.classList.toggle('is-error', tone === 'error')
+}
+
+function updateTrimOutdir(): void {
+  const item = trimSelected()
+  if (!item) {
+    $.trimOutdir.value = trim.customOutDir || '原片同级 _裁剪'
+    return
+  }
+  $.trimOutdir.value = resolveTrimOutDir(item.path, trim.customOutDir)
+}
+
+function hideTrimDone(): void {
+  $.trimDone.classList.remove('is-visible', 'is-error')
+}
+
+/** 完成提示：成品文件名 + 输出目录两行 + 「打开输出文件夹」；失败时同一条横幅切成错误样式。 */
+function showTrimDone(event: TrimFinishedPayload): void {
+  trim.lastOutPath = event.ok ? event.outPath : ''
+  const label = el<HTMLSpanElement>('b-trim-done-label')
+  const meta = el<HTMLSpanElement>('b-trim-done-meta')
+  const dirLine = el<HTMLDivElement>('b-trim-done-dir')
+  const openBtn = el<HTMLButtonElement>('b-trim-open-folder')
+  label.textContent = event.ok ? '✓ 已完成：' : '✕ 裁剪失败：'
+  $.trimDonePath.textContent = event.ok ? fileNameOf(event.outPath) : event.error
+  meta.textContent = event.ok
+    ? `（${formatTimecode(event.outputDurationSec)}${
+        event.dateRestored ? ' · 拍摄日期已恢复' : ''
+      }${
+        Math.abs(event.startSec - event.requestedStartSec) > 1e-3
+          ? ` · 入点已吸附（${formatTimecode(event.requestedStartSec)} → ${formatTimecode(
+              event.startSec
+            )}）`
+          : ''
+      }）`
+    : ''
+  dirLine.textContent = event.ok ? `输出目录：${dirNameOf(event.outPath)}` : ''
+  $.trimDonePath.title = event.outPath
+  openBtn.style.display = event.ok ? '' : 'none'
+  $.trimDone.classList.toggle('is-error', !event.ok)
+  $.trimDone.classList.add('is-visible')
+}
+
+function seekTrim(seconds: number): void {
+  const video = $.trimVideo
+  const target = clampSeconds(seconds, trim.duration)
+  if (Number.isFinite(video.duration) && video.duration > 0) {
+    try {
+      video.currentTime = Math.min(target, video.duration)
+    } catch {
+      /* 媒体还没加载好时忽略 */
+    }
+  }
+  updateTrimPlayhead()
+  updateTrimControls()
+}
+
+function setTrimIn(): void {
+  const item = trimSelected()
+  if (!item || trim.running) return
+  const time = Number(clampSeconds($.trimVideo.currentTime || 0, trim.duration).toFixed(3))
+  trim.inSec = time
+  if (!(trim.outSec > trim.inSec)) {
+    trim.outSec = trim.duration > trim.inSec ? trim.duration : Number((trim.inSec + 0.1).toFixed(3))
+  }
+  trim.error = ''
+  hideTrimDone()
+  renderTrimStage()
+  const preview = trimPreview()
+  toast(
+    preview.ok
+      ? `入点 ${formatTimecode(trim.inSec)} → 吸附后 ${formatTimecode(preview.startSec)}`
+      : preview.reason,
+    2400
+  )
+}
+
+function setTrimOut(): void {
+  const item = trimSelected()
+  if (!item || trim.running) return
+  const time = Number(clampSeconds($.trimVideo.currentTime || 0, trim.duration).toFixed(3))
+  trim.outSec = time
+  if (!(trim.outSec > trim.inSec)) {
+    trim.inSec = trim.outSec > TRIM_STEP_SEC ? Number((trim.outSec - TRIM_STEP_SEC).toFixed(3)) : 0
+  }
+  trim.error = ''
+  hideTrimDone()
+  renderTrimStage()
+  toast(`出点 ${formatTimecode(trim.outSec)}（出点不吸附，原样保留）`, 2400)
+}
+
+function nudgeTrim(delta: number): void {
+  if (!trimSelected() || trim.running) return
+  seekTrim(nudgeSeconds($.trimVideo.currentTime || 0, delta, trim.duration))
+}
+
+function jumpTrimKeyframe(direction: 'prev' | 'next'): void {
+  if (!trimSelected() || trim.running) return
+  if (!trim.keyframes.length) {
+    toast(trim.keyframesLoading ? '正在读取关键帧，请稍候' : trim.keyframesError || '这条片子没有读到关键帧')
+    return
+  }
+  // 容差按素材帧率算：currentTime 会被吸到帧边界，可能比关键帧晚半帧到一帧
+  const tolerance = keyframeJumpTolerance(trimSelected()?.fps ?? 0)
+  const target = stepToKeyframe(trim.keyframes, $.trimVideo.currentTime || 0, direction, tolerance)
+  if (target == null) {
+    toast(direction === 'next' ? '已经是最后一个关键帧了' : '已经是第一个关键帧了')
+    return
+  }
+  seekTrim(target)
+}
+
+function toggleTrimPlay(): void {
+  const video = $.trimVideo
+  if (!trimSelected()) return
+  if (video.paused) {
+    void video.play().catch(() => toast('这个文件暂时播放不了，仍可设点裁剪'))
+  } else {
+    video.pause()
+  }
+  renderTrimStage()
+}
+
+function loadTrimVideo(item: CompressItem): void {
+  const video = $.trimVideo
+  $.trimPlayerEmpty.classList.add('is-hidden')
+  try {
+    video.src = api.pathToFileURL(item.path)
+    video.load()
+  } catch (err) {
+    trim.error = `播放器打不开这个文件：${(err as Error).message}`
+    $.trimPlayerEmpty.classList.remove('is-hidden')
+  }
+}
+
+async function selectTrimItem(id: string): Promise<void> {
+  const item = trim.queue.find((entry) => entry.id === id)
+  if (!item) return
+  trim.selectedId = id
+  trim.duration = item.duration > 0 ? item.duration : 0
+  trim.inSec = 0
+  trim.outSec = trim.duration
+  trim.keyframes = []
+  trim.keyframesError = ''
+  trim.keyframesLoading = true
+  trim.error = ''
+  trim.finished = null
+  trim.lastOutPath = ''
+  hideTrimDone()
+  loadTrimVideo(item)
+  renderTrimList()
+  renderTrimStage()
+
+  let result: Awaited<ReturnType<typeof api.listTrimKeyframes>>
+  try {
+    result = await api.listTrimKeyframes(item.path)
+  } catch (err) {
+    result = { src: item.path, duration: 0, keyframes: [], error: (err as Error).message }
+  }
+  // 读取期间用户又点了别的卡片：丢掉这次的结果
+  if (trim.selectedId !== id) return
+  trim.keyframesLoading = false
+  if (result.error) {
+    trim.keyframesError = result.error
+    trim.keyframes = []
+  } else {
+    trim.keyframes = result.keyframes.slice().sort((a, b) => a - b)
+    if (result.duration > 0) trim.duration = result.duration
+    if (!(trim.outSec > 0)) trim.outSec = trim.duration
+    if (trim.outSec > trim.duration && trim.duration > 0) trim.outSec = trim.duration
+    if (trim.inSec > trim.outSec) trim.inSec = 0
+  }
+  renderTrimStage()
+}
+
+async function addTrimPaths(paths: string[]): Promise<void> {
+  if (!paths.length) return
+  try {
+    toast(`正在扫描 ${paths.length} 个路径…`, 1800)
+    const scan = await api.scanPaths(paths, $.includeSubdir.checked)
+    if (!scan.paths.length) {
+      toast(scan.skippedLrf ? `未找到视频 · 已忽略 ${scan.skippedLrf} 个 .LRF 缓存` : '未检测到支持的视频文件')
+      return
+    }
+    const known = new Set(trim.queue.map((item) => item.path.toLowerCase()))
+    const fresh = scan.paths.filter((path) => !known.has(path.toLowerCase()))
+    if (!fresh.length) {
+      toast('这些视频已经在裁剪列表里了')
+      return
+    }
+    toast(`正在探测 ${fresh.length} 个视频…`, 1800)
+    const probed = await api.probeFiles(fresh)
+    trim.queue.push(...probed)
+    if (!trim.selectedId && probed[0]) {
+      await selectTrimItem(probed[0].id)
+    } else {
+      renderTrimList()
+    }
+    toast(`已加入 ${probed.length} 条可裁剪视频`)
+  } catch (err) {
+    toast(`添加视频失败：${(err as Error).message}`, 5500)
+  }
+}
+
+function updateTrimDock(): void {
+  if (state.tab !== 'trim') return
+  // 压片 / 恢复在跑时底部进度条归它们，裁剪页只用提示行说明「等它结束」
+  if (state.running || state.recoveryRunning) return
+  if (trim.running) {
+    $.runLabel.textContent = `正在无损裁剪：${trimSelected()?.name ?? ''}`
+    $.runStat.textContent = `${Math.round(trim.percent)}%`
+    $.runBar.style.width = `${trim.percent}%`
+    return
+  }
+  if (trim.finished?.ok) {
+    $.runLabel.textContent = `裁剪完成：${trim.finished.name}`
+    $.runStat.textContent = formatTimecode(trim.finished.outputDurationSec)
+    $.runBar.style.width = '100%'
+    return
+  }
+  const preview = trimPreview()
+  if (trimSelected() && preview.ok) {
+    $.runLabel.textContent = `吸附后 ${formatTimecode(preview.startSec)} → ${formatTimecode(
+      preview.endSec
+    )} · 共 ${formatSpan(preview.durationSec)}`
+    $.runStat.textContent = trim.restoreDate ? '恢复拍摄日期' : '原片只读'
+    $.runBar.style.width = '0%'
+    return
+  }
+  $.runLabel.textContent = trim.queue.length
+    ? '选中左侧卡片，设好入点/出点后开始裁剪'
+    : '等待拖入视频…'
+  $.runStat.textContent = '原片只读'
+  $.runBar.style.width = '0%'
+}
+
+async function startTrim(): Promise<void> {
+  const item = trimSelected()
+  if (!item) {
+    toast('先在左侧列表中选中一条视频')
+    return
+  }
+  const blocker = trimBlocker()
+  if (blocker) {
+    toast(blocker, 5200)
+    return
+  }
+  const preview = trimPreview()
+  if (!preview.ok) {
+    toast(preview.reason, 5200)
+    return
+  }
+  const outDir = resolveTrimOutDir(item.path, trim.customOutDir)
+  trim.running = true
+  trim.percent = 0
+  trim.error = ''
+  trim.finished = null
+  trim.lastOutPath = ''
+  hideTrimDone()
+  $.trimVideo.pause()
+  renderTrimList()
+  renderTrimStage()
+  updateTrimDock()
+  // 裁剪一开始就把「开始批量处理」禁掉（引擎已互斥，界面同步提示原因）
+  updateStartButtons()
+  $.runBar.style.width = '0%'
+  $.runStat.textContent = '0%'
+  $.runLabel.textContent = `正在无损裁剪：${item.name}`
+
+  let result: Awaited<ReturnType<typeof api.startTrim>>
+  try {
+    // 传给引擎的是「用户设的原始入点/出点」，吸附由引擎自己算（界面预览只是同语义的预告）
+    result = await api.startTrim({
+      src: item.path,
+      startSec: trim.inSec,
+      endSec: trim.outSec,
+      snap: trim.snap,
+      outDir,
+      restoreDate: trim.restoreDate
+    })
+  } catch (err) {
+    trim.running = false
+    trim.error = `启动裁剪失败：${(err as Error).message}`
+    renderTrimList()
+    renderTrimStage()
+    toast(trim.error, 6000)
+    return
+  }
+  if (!result.ok) {
+    trim.running = false
+    trim.error = result.error || '启动裁剪失败'
+    renderTrimList()
+    renderTrimStage()
+    toast(trim.error, 6000)
+  }
+}
+
+function stopTrim(): void {
+  if (!trim.running) return
+  $.runLabel.textContent = '正在停止并清理临时文件…'
+  void api.stopTrim()
+}
+
+function openTrimOutput(): void {
+  const target = trim.lastOutPath || trim.finished?.outPath || ''
+  if (!target) {
+    toast('还没有裁剪好的成品')
+    return
+  }
+  void api.openOutput({ dir: dirNameOf(target), revealPath: target })
+}
+
+function handleTrimKey(action: TrimKeyAction): void {
+  switch (action) {
+    case 'set-in':
+      setTrimIn()
+      break
+    case 'set-out':
+      setTrimOut()
+      break
+    case 'step-back':
+      nudgeTrim(-TRIM_STEP_SEC)
+      break
+    case 'step-forward':
+      nudgeTrim(TRIM_STEP_SEC)
+      break
+    case 'kf-prev':
+      jumpTrimKeyframe('prev')
+      break
+    case 'kf-next':
+      jumpTrimKeyframe('next')
+      break
+    case 'toggle-play':
+      toggleTrimPlay()
+      break
+  }
+}
+
+/** 时间轴：按下即定位，按住拖动连续定位（播放头跟着走）。 */
+function bindTrimTimeline(): void {
+  const track = $.trimTrack
+  let dragging = false
+  const seekFromEvent = (event: PointerEvent): void => {
+    const rect = track.getBoundingClientRect()
+    if (!(rect.width > 0) || !(trim.duration > 0)) return
+    const ratio = Math.min(1, Math.max(0, (event.clientX - rect.left) / rect.width))
+    seekTrim(ratio * trim.duration)
+  }
+  track.addEventListener('pointerdown', (event) => {
+    if (!trimSelected() || trim.running) return
+    dragging = true
+    try {
+      track.setPointerCapture(event.pointerId)
+    } catch {
+      /* 合成事件 / 指针已失效时忽略，拖动仍靠 pointermove 的 dragging 标记继续 */
+    }
+    seekFromEvent(event)
+  })
+  track.addEventListener('pointermove', (event) => {
+    if (!dragging) return
+    seekFromEvent(event)
+  })
+  const stop = (event: PointerEvent): void => {
+    if (!dragging) return
+    dragging = false
+    try {
+      track.releasePointerCapture(event.pointerId)
+    } catch {
+      /* 指针已释放 */
+    }
+  }
+  track.addEventListener('pointerup', stop)
+  track.addEventListener('pointercancel', stop)
+}
+
+function bindTrimEvents(): void {
+  $.trimAddFiles.addEventListener('click', async () => {
+    await addTrimPaths(await api.chooseFiles())
+  })
+  $.trimAddFolder.addEventListener('click', async () => {
+    const dir = await api.chooseFolder()
+    if (dir) await addTrimPaths([dir])
+  })
+  $.trimClear.addEventListener('click', () => {
+    if (trim.running) return
+    trim.queue = []
+    trim.selectedId = ''
+    trim.keyframes = []
+    trim.duration = 0
+    trim.inSec = 0
+    trim.outSec = 0
+    trim.finished = null
+    trim.lastOutPath = ''
+    trim.error = ''
+    $.trimVideo.pause()
+    $.trimVideo.removeAttribute('src')
+    $.trimVideo.load()
+    $.trimPlayerEmpty.classList.remove('is-hidden')
+    hideTrimDone()
+    renderTrimList()
+    renderTrimStage()
+    updateTrimDock()
+  })
+
+  $.trimPlay.addEventListener('click', toggleTrimPlay)
+  $.trimIn.addEventListener('click', setTrimIn)
+  $.trimOut.addEventListener('click', setTrimOut)
+  $.trimKfPrev.addEventListener('click', () => jumpTrimKeyframe('prev'))
+  $.trimKfNext.addEventListener('click', () => jumpTrimKeyframe('next'))
+  $.trimMinus.addEventListener('click', () => nudgeTrim(-TRIM_STEP_SEC))
+  $.trimPlus.addEventListener('click', () => nudgeTrim(TRIM_STEP_SEC))
+  $.trimSnap.querySelectorAll<HTMLButtonElement>('[data-snap]').forEach((button) => {
+    button.addEventListener('click', () => {
+      if (trim.running) return
+      const next = button.dataset.snap === 'next' ? 'next' : 'prev'
+      if (trim.snap === next) return
+      trim.snap = next
+      renderTrimStage()
+      toast(`已切换为「${next === 'prev' ? '吸附上一个' : '吸附下一个'}」`, 2000)
+    })
+  })
+  $.trimRestore.addEventListener('change', () => {
+    trim.restoreDate = $.trimRestore.checked
+    renderTrimStage()
+  })
+  $.trimOutdirBrowse.addEventListener('click', async () => {
+    const dir = await api.chooseFolder()
+    if (!dir) return
+    trim.customOutDir = dir
+    updateTrimOutdir()
+    toast(`输出目录改为：${dir}`, 2600)
+  })
+  $.trimOutdirReset.addEventListener('click', () => {
+    trim.customOutDir = ''
+    updateTrimOutdir()
+    toast('输出目录已恢复为原片同级 _裁剪', 2400)
+  })
+  $.trimStart.addEventListener('click', () => void startTrim())
+  $.trimStop.addEventListener('click', stopTrim)
+  el<HTMLButtonElement>('b-trim-open-folder').addEventListener('click', openTrimOutput)
+
+  $.trimVideo.addEventListener('loadedmetadata', () => {
+    $.trimPlayerEmpty.classList.add('is-hidden')
+    const mediaDuration = Number($.trimVideo.duration)
+    if (!(trim.duration > 0) && Number.isFinite(mediaDuration)) trim.duration = mediaDuration
+    if (!(trim.outSec > 0)) trim.outSec = trim.duration
+    renderTrimStage()
+  })
+  $.trimVideo.addEventListener('timeupdate', updateTrimPlayhead)
+  $.trimVideo.addEventListener('play', () => {
+    $.trimPlay.textContent = '⏸ 暂停'
+  })
+  $.trimVideo.addEventListener('pause', () => {
+    $.trimPlay.textContent = '▶ 播放'
+  })
+  $.trimVideo.addEventListener('error', () => {
+    $.trimPlayerEmpty.classList.remove('is-hidden')
+    trim.error =
+      '播放器加载不了这个本地文件（开发服务器模式下 Chromium 会拦截 file:// 视频，请用 npm run build 后的正式包测试播放器；设点与裁剪不受影响）'
+    updateTrimControls()
+  })
+  bindTrimTimeline()
+}
+
+/* ------------------------------------------------------------------ */
 /* start / stop                                                        */
 /* ------------------------------------------------------------------ */
 
 async function startCompress(): Promise<void> {
   if (state.running || state.recoveryRunning || !state.ffmpeg?.ready) return
+  // 裁剪与压片互斥：引擎里已经拦了，界面也要说清楚为什么点不动。
+  if (trim.running) {
+    toast('正在无损裁剪，等这一条结束再开始压片', 5000)
+    return
+  }
   // 启动瞬间 ffmpeg 可能还在后台校验：按钮已禁用，但快捷键仍可能触发，这里再拦一道。
   if (state.ffmpeg.pending) {
     toast('正在检测 ffmpeg，请稍候再开始')
@@ -1378,6 +2238,10 @@ async function startCompress(): Promise<void> {
 
 async function startRecovery(mode: 'A' | 'B'): Promise<void> {
   if (state.recoveryRunning || state.running) return
+  if (trim.running) {
+    toast('正在无损裁剪，等这一条结束再开始恢复日期', 5000)
+    return
+  }
   const pool = mode === 'A' ? state.modeA : state.modeB
   const targets = pool.filter((item) => item.checked && item.targetDate != null)
   if (!targets.length) {
@@ -1483,23 +2347,42 @@ async function dropToBWell(kind: 'source' | 'output', paths: string[]): Promise<
 function bindStaticEvents(): void {
   document.querySelectorAll<HTMLButtonElement>('[data-tab]').forEach((button) => {
     button.addEventListener('click', () => {
-      const tab = button.dataset.tab === 'recovery' ? 'recovery' : 'compress'
+      const raw = button.dataset.tab
+      const tab: UiState['tab'] =
+        raw === 'recovery' ? 'recovery' : raw === 'trim' ? 'trim' : 'compress'
       state.tab = tab
       document.querySelectorAll<HTMLButtonElement>('[data-tab]').forEach((node) => {
         node.classList.toggle('is-active', node === button)
       })
       $.panelCompress.classList.toggle('is-active', tab === 'compress')
       $.panelRecovery.classList.toggle('is-active', tab === 'recovery')
+      $.panelTrim.classList.toggle('is-active', tab === 'trim')
       $.dockTab1.style.display = tab === 'compress' ? 'flex' : 'none'
       $.dockTab2.style.display = tab === 'recovery' ? 'flex' : 'none'
+      $.dockTab3.style.display = tab === 'trim' ? 'flex' : 'none'
+      // 离开裁剪页时把播放器停下来，别在后台偷偷出声
+      if (tab !== 'trim' && !$.trimVideo.paused) $.trimVideo.pause()
       if (tab === 'recovery') {
         setDrawer(false)
+        $.runBar.style.width = trim.running ? `${trim.percent}%` : '0%'
         if (!state.recoveryRunning) {
-          $.runLabel.textContent = '点击「开始恢复日期」或「开始配对恢复」同步三层时间'
-          $.runStat.textContent = '原片只读'
-          $.runBar.style.width = '0%'
+          $.runLabel.textContent = trim.running
+            ? '无损裁剪仍在后台进行，切回「无损裁剪」看进度'
+            : '点击「开始恢复日期」或「开始配对恢复」同步三层时间'
+          $.runStat.textContent = trim.running ? `${Math.round(trim.percent)}%` : '原片只读'
         }
-      } else if (!state.running) {
+      } else if (tab === 'trim') {
+        setDrawer(false)
+        renderTrimList()
+        renderTrimStage()
+        updateTrimDock()
+      } else if (state.running) {
+        // 正在压制：底部进度由压制进度事件继续驱动
+      } else if (trim.running) {
+        $.runLabel.textContent = '无损裁剪仍在后台进行，切回「无损裁剪」查看进度'
+        $.runStat.textContent = `${Math.round(trim.percent)}%`
+        $.runBar.style.width = `${trim.percent}%`
+      } else {
         renderCards()
       }
     })
@@ -1711,10 +2594,22 @@ function bindStaticEvents(): void {
   bindDropzone($.paneA, (paths) => void addRecoveryA(paths))
   bindDropzone(el<HTMLDivElement>('b-well-src'), (paths) => void dropToBWell('source', paths))
   bindDropzone(el<HTMLDivElement>('b-well-out'), (paths) => void dropToBWell('output', paths))
+  bindDropzone($.trimDrop, (paths) => void addTrimPaths(paths))
+  bindTrimEvents()
 
   document.addEventListener('keydown', (event) => {
     const target = event.target as HTMLElement | null
-    if (target && ['INPUT', 'SELECT', 'TEXTAREA'].includes(target.tagName)) return
+    const editable = Boolean(target && ['INPUT', 'SELECT', 'TEXTAREA'].includes(target.tagName))
+    // 裁剪页优先吃掉自己的快捷键（I/O/←/→/Shift+←/→/空格），其余照旧
+    if (state.tab === 'trim') {
+      const action = trimKeyAction(event, { editable })
+      if (action) {
+        event.preventDefault()
+        handleTrimKey(action)
+        return
+      }
+    }
+    if (editable) return
     if ((event.key === 'i' || event.key === 'I') && state.tab === 'compress') {
       setDrawer(!$.drawer.classList.contains('is-open'))
     } else if (event.key === 'Escape') {
@@ -1723,11 +2618,14 @@ function bindStaticEvents(): void {
     } else if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
       event.preventDefault()
       if (state.tab === 'compress') void startCompress()
+      else if (state.tab === 'trim') void startTrim()
       else void startRecovery(state.recoveryMode)
     } else if ((event.ctrlKey || event.metaKey) && (event.key === 'o' || event.key === 'O')) {
       event.preventDefault()
       if (state.tab === 'compress') {
         void api.chooseFiles().then((paths) => addPaths(paths))
+      } else if (state.tab === 'trim') {
+        void api.chooseFiles().then((paths) => addTrimPaths(paths))
       } else {
         void api.chooseFiles().then((paths) => addRecoveryA(paths))
       }
@@ -1874,6 +2772,59 @@ function bindIpcEvents(): void {
       toast('三层拍摄日期已全部同步')
     }
     renderRecovery()
+    updateTrimControls()
+  })
+
+  /* ---- 无损裁剪：每条进度复用压制那条底部进度 + 卡片里的细进度条 ---- */
+
+  api.onTrimProgress((event) => {
+    if (event.phase === 'done') trim.percent = 100
+    else if (event.phase === 'progress') trim.percent = event.percent
+    else if (event.phase === 'start') trim.percent = 0
+    if (event.phase === 'start' || event.phase === 'progress') {
+      trim.running = true
+      if (state.tab === 'trim') {
+        $.runLabel.textContent = `正在无损裁剪：${event.name}`
+        $.runStat.textContent = `${Math.round(trim.percent)}%`
+        $.runBar.style.width = `${trim.percent}%`
+      }
+      // 'start' 时补一次列表重绘，卡片里的细进度条才会出现
+      if (event.phase === 'start') renderTrimList()
+      updateTrimCardProgress()
+      updateTrimControls()
+    }
+  })
+
+  api.onTrimFinished((event) => {
+    trim.running = false
+    trim.finished = event
+    if (event.ok) {
+      trim.percent = 100
+      trim.error = ''
+      showTrimDone(event)
+      toast(
+        event.dateRestored
+          ? `无损裁剪完成，拍摄日期已恢复：${event.name}`
+          : `无损裁剪完成：${event.name}`,
+        5500
+      )
+    } else if (event.stopped) {
+      trim.percent = 0
+      trim.error = ''
+      hideTrimDone()
+      toast('已停止并清理临时文件')
+    } else {
+      trim.percent = 0
+      trim.error = event.error || '裁剪失败'
+      showTrimDone(event)
+      toast(`裁剪失败：${trim.error}`, 7000)
+    }
+    renderTrimList()
+    renderTrimStage()
+    updateTrimDock()
+    updateStartButtons()
+    // 裁剪一结束就补一次试压调度（裁剪期间试压是暂停的）
+    refreshSampling()
   })
 }
 
@@ -1928,6 +2879,8 @@ async function boot(): Promise<void> {
     applyRisk()
     renderCards()
     renderRecovery()
+    renderTrimList()
+    renderTrimStage()
     if (startup.settings.customDir) $.customDir.value = startup.settings.customDir
     logStartup('renderer:ready')
     window.requestAnimationFrame(() => logStartup('renderer:first-frame'))

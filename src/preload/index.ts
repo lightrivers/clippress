@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
+import { pathToFileURL as toFileURL } from 'node:url'
 import type { ClipPressApi } from '../shared/api'
 import { IPC } from '../shared/ipc'
 import type {
@@ -35,6 +36,8 @@ const api: ClipPressApi = {
     ipcRenderer.invoke(IPC.scanPaths, paths, recursive),
   probeFiles: (paths: string[]) => ipcRenderer.invoke(IPC.probeFiles, paths),
   getPathForFile: (file: File) => webUtils.getPathForFile(file),
+  // 裁剪页要把本地视频喂给 <video>：只用 file:// URL，不开放 node 集成、不改 webSecurity。
+  pathToFileURL: (filePath: string) => toFileURL(String(filePath ?? '')).href,
   saveSettings: (settings: Partial<AppSettings>) =>
     ipcRenderer.invoke(IPC.saveSettings, settings),
   savePresets: (presets: Preset[]) => ipcRenderer.invoke(IPC.savePreset, presets),
