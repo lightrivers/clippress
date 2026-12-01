@@ -1,8 +1,9 @@
 import path from 'node:path'
 import { app, BrowserWindow, Menu, shell } from 'electron'
 import type { MenuItemConstructorOptions } from 'electron'
+import { detectGpuEncoders } from '../core/gpu'
 import { locateFfmpeg } from './ffmpeg-locator'
-import { abortAllJobs, registerIpc } from './ipc'
+import { abortAllJobs, registerIpc, setGpuInfo } from './ipc'
 import { Store } from './store'
 
 const APP_ID = 'io.github.lightrivers.clippress'
@@ -91,6 +92,19 @@ async function createWindow(): Promise<void> {
   const store = new Store()
   const { status, tools } = await locateFfmpeg()
   registerIpc({ win: mainWindow, store, tools, ffmpeg: status })
+
+  // 显卡检测异步进行，绝不阻塞窗口显示；检测完再通过 IPC 通知渲染进程。
+  void (async () => {
+    if (!status.ready) {
+      setGpuInfo({ vendor: null, hevc: false, hevc10: false, h264: false, label: '缺少 ffmpeg，无法检测显卡' })
+      return
+    }
+    try {
+      setGpuInfo(await detectGpuEncoders(tools))
+    } catch {
+      setGpuInfo({ vendor: null, hevc: false, hevc10: false, h264: false, label: '显卡检测失败' })
+    }
+  })()
 
   const devUrl = process.env['ELECTRON_RENDERER_URL']
   if (devUrl) {

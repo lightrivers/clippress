@@ -4,7 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import type { CompressParams } from '../shared/types'
 import { outputAudioKbps } from '../shared/ui-data'
-import { buildSampleCommand } from './ffmpeg-cmd'
+import { buildSampleCommand, rawCodecFormat } from './ffmpeg-cmd'
 import { normalizeParams } from './presets'
 import { probeMedia, type MediaProbe } from './probe'
 import { runFfmpegProgress } from './runner'
@@ -67,16 +67,23 @@ export async function sampleEstimate(options: {
   let seconds = 0
   // 各段并行试压（显卡解码 + 多进程，4K 素材约 30 秒 → 10 秒）；显卡解码失败的段退回 CPU 解码重试
   const runSegment = async (seg: SampleSegment, i: number): Promise<{ bytes: number; stopped?: boolean; error?: string }> => {
-    const out = path.join(dir, `seg${i}.${params.encoder === 'libx264' ? 'h264' : 'hevc'}`)
-    const build = (hwDecode: boolean): string[] =>
-      buildSampleCommand({ src: probe.path, out, startSec: seg.start, seconds: seg.seconds, probe, params, tools, hwDecode })
-    let res = await runFfmpegProgress(build(options.hwDecode !== false), { duration: seg.seconds, signal: options.signal })
-    if (!res.stopped && res.code !== 0 && options.hwDecode !== false) {
-      res = await runFfmpegProgress(build(false), { duration: seg.seconds, signal: options.signal })
+    const out = path.join(dir, `seg${i}.${rawCodecFormat(params.encoder)}`)
+    try {
+      const build = (hwDecode: boolean): string[] =>
+        buildSampleCommand({ src: probe.path, out, startSec: seg.start, seconds: seg.seconds, probe, params, tools, hwDecode })
+      let res = await runFfmpegProgress(build(options.hwDecode !== false), { duration: seg.seconds, signal: options.signal })
+      if (!res.stopped && res.code !== 0 && options.hwDecode !== false) {
+        res = await runFfmpegProgress(build(false), { duration: seg.seconds, signal: options.signal })
+      }
+      if (res.stopped) return { bytes: 0, stopped: true }
+      if (res.code !== 0 || !fs.existsSync(out)) {
+        return { bytes: 0, error: (res.stderr || '试压失败').trim().slice(-300) }
+      }
+      return { bytes: fs.statSync(out).size }
+    } catch (err) {
+      // 例如显卡模式但主进程没有厂商信息：把中文错误原样带回界面，而不是抛成未捕获异常
+      return { bytes: 0, error: (err as Error).message }
     }
-    if (res.stopped) return { bytes: 0, stopped: true }
-    if (res.code !== 0 || !fs.existsSync(out)) return { bytes: 0, error: (res.stderr || '试压失败').trim().slice(-300) }
-    return { bytes: fs.statSync(out).size }
   }
   try {
     const results = await Promise.all(segments.map((seg, i) => runSegment(seg, i)))

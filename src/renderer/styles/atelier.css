@@ -511,6 +511,39 @@ body { overflow: hidden; }
 .status-pill.is-error .status-dot { background: var(--coral); }
 .status-pill.is-error { border-color: rgba(194, 65, 59, 0.35); color: var(--coral); background: var(--coral-soft); }
 .status-pill:hover { border-color: var(--border-strong); }
+.status-pill.is-muted { color: var(--text-muted); background: var(--bg-subtle); }
+.status-pill.is-muted .status-dot { background: var(--border-strong); }
+.status-pill.is-detecting .status-dot { background: var(--amber); }
+.status-pill .tip-i {
+  width: 13px; height: 13px; border-radius: 50%;
+  background: var(--accent-soft); color: var(--accent);
+  border: 1px solid rgba(28, 93, 82, 0.28);
+  font-size: 9px; font-weight: 800; font-style: normal; line-height: 1;
+  display: inline-grid; place-items: center; flex-shrink: 0;
+}
+.status-pill.is-muted .tip-i {
+  background: var(--bg-muted); color: var(--text-muted); border-color: var(--border-strong);
+}
+.status-pill.is-detecting .tip-i {
+  background: var(--amber-soft); color: var(--amber); border-color: rgba(180, 105, 14, 0.3);
+}
+
+/* CPU｜显卡 二选一：比普通胶囊更显眼，沿用现有暖纸 + 主色 */
+.accel-seg {
+  display: inline-flex; align-items: center; padding: 2px; border-radius: 999px;
+  background: var(--bg-surface); border: 1px solid var(--border-strong);
+  flex-shrink: 0;
+}
+.accel-seg button {
+  border: none; background: transparent; padding: 3px 10px; border-radius: 999px;
+  font-size: 11.5px; font-weight: 600; color: var(--text-secondary); transition: all .15s;
+}
+.accel-seg button.is-active {
+  background: var(--accent); color: #FAF7F0;
+  box-shadow: 0 2px 6px rgba(28, 93, 82, 0.22);
+}
+.accel-seg button:not(:disabled):hover:not(.is-active) { color: var(--accent); background: var(--accent-soft); }
+.accel-seg button:disabled { opacity: 0.45; cursor: not-allowed; }
 
 .inline-chk {
   display: inline-flex; align-items: center; gap: 6px;

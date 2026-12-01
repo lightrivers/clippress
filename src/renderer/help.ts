@@ -56,15 +56,31 @@ export const HELP: Record<string, HelpEntry> = {
   },
   encoder: {
     title: '编码器选择',
-    body: 'libx265 压缩率最高且免费保留 10bit；libx264 兼容性最强但仅限 8bit；无损直通 (copy) 完全不重编码，秒完成。'
+    body: 'H.265 · CPU（libx265）压缩率最高且保留 10bit；H.264 · CPU（libx264）兼容性最强但仅限 8bit；H.265/H.264 · 显卡走 AMD AMF 或 NVIDIA NVENC，速度快好几倍、同画质体积略大；无损直通完全不重编码，秒完成。'
+  },
+  gpu_encoder: {
+    title: '显卡编码（AMD AMF / NVIDIA NVENC）',
+    body: '由显卡芯片完成 H.265 / H.264 编码：同一台机器通常比 CPU 快 2~5 倍，代价是同画质下体积略大。H.264 显卡编码只有 8bit；H.265 显卡编码可以出 10bit（界面上的色深仍照常可选）。'
+  },
+  accel_switch: {
+    title: 'CPU / 显卡 切换',
+    body: 'CPU 画质和体积更好，适合归档和慢慢压；显卡快好几倍、同画质下体积稍大，适合先把一整批素材快速瘦身。切换只影响这一批的编码方式，原片始终只读。'
+  },
+  accel_unavailable: {
+    title: '显卡编码暂不可用',
+    body: '还没有检测到可用的 AMD AMF 或 NVIDIA NVENC 编码器（可能仍在检测）。现在只能使用 CPU 编码：画质和体积更好，只是速度慢一些。'
+  },
+  gpu_status: {
+    title: '显卡编码状态',
+    body: '正在检测显卡编码能力。检测通过 3 帧极小测试编码完成，不会改动任何视频文件。'
   },
   bit_depth: {
     title: '色深 10bit vs 8bit',
-    body: '实测 H.265 下 10bit 与 8bit 体积完全打平、速度几乎不慢，但 10bit 能彻底消除日落、晚霞和夜景天空的色彩断层。'
+    body: '实测 H.265 下 10bit 与 8bit 体积完全打平、速度几乎不慢，但 10bit 能彻底消除日落、晚霞和夜景天空的色彩断层。显卡 H.265 同样可选 10bit；所有 H.264（CPU / 显卡）都固定 8bit。'
   },
   crf: {
     title: '恒定质量 CRF（15~36）',
-    body: '数字越小画质越好、体积越大。Action 5 Pro 日常记录推荐 28（省 62%）；风景轻压推荐 25~26；不建议超过 30。'
+    body: '数字越小画质越好、体积越大。Action 5 Pro 日常记录推荐 28（省 62%）；风景轻压推荐 25~26；不建议超过 30。切到显卡编码后仍是同一个数字，程序内部换算成 AMF 的 QP / NVENC 的 CQ，所以两边的数字含义接近但不完全等值。'
   },
   maxrate: {
     title: '峰值码率上限',
@@ -193,6 +209,15 @@ export function escapeHtml(value: unknown): string {
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
+}
+
+/**
+ * 显卡检测结果是运行时才知道的（检测到哪些编码器、能否 10bit），
+ * 所以状态徽章的 ⓘ 说明用这个入口动态覆盖 HELP 里的同 key 文案。
+ */
+export function setDynamicHelp(key: string, entry: HelpEntry | null): void {
+  if (entry) HELP[key] = entry
+  else delete HELP[key]
 }
 
 export function initHelpEngine(): { hideTip: () => void; hidePopover: () => void } {

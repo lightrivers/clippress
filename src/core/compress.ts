@@ -3,6 +3,11 @@ import fsp from 'node:fs/promises'
 import path from 'node:path'
 import type { CompressParams } from '../shared/types'
 import {
+  gpuCodecOfEncoder,
+  gpuEncoderName,
+  type GpuCodec
+} from '../shared/gpu-profiles'
+import {
   formatAppleTag,
   formatSize,
   formatUtcTag,
@@ -87,6 +92,92 @@ function appleTagMatches(probe: MediaProbe, dateMs: number, tolerance = 3): bool
   return sameInstant(parsed, dateMs, tolerance)
 }
 
+/**
+ * 成品校验的纯函数部分（不碰 ffmpeg/文件系统）：编码、位深、hvc1、流数量、三层日期。
+ * 抽出来便于单元测试，也便于 gpu_* 与 CPU 编码共用同一套判断。
+ */
+export function validateOutputProbe(options: {
+  out: MediaProbe
+  params: CompressParams
+  sourceProbe: MediaProbe
+  dateMs: number | null
+}): { ok: boolean; reason: string } {
+  const { out } = options
+  const p = options.params
+  if (!out.video) return { ok: false, reason: '成品没有视频流' }
+  if (out.dataStreamCount) {
+    return { ok: false, reason: `成品仍含 ${out.dataStreamCount} 个 data 流（应已剥离）` }
+  }
+  const videos = out.streams.filter((s) => s.codec_type === 'video')
+  if (videos.length !== 1) {
+    return { ok: false, reason: `成品含 ${videos.length} 个视频流（应为 1 个）` }
+  }
+  if (out.audios.length > 1) {
+    return { ok: false, reason: `成品含 ${out.audios.length} 个音频流（应为至多 1 个）` }
+  }
+  if (p.encoder === 'copy') {
+    if (out.videoCodec !== options.sourceProbe.videoCodec) {
+      return { ok: false, reason: '无损直通成品的视频编码与源片不一致' }
+    }
+    return { ok: true, reason: '' }
+  }
+  const expectedCodec =
+    gpuCodecOfEncoder(p.encoder) ??
+    (p.encoder === 'libx265' ? 'hevc' : p.encoder === 'libx264' ? 'h264' : '')
+  if (expectedCodec && out.videoCodec !== expectedCodec) {
+    return { ok: false, reason: `成品编码不是 ${expectedCodec}：${out.videoCodec}` }
+  }
+  // HEVC（CPU / 显卡）都要与参数里的位深一致；H.264 一律要求 8bit yuv420p。
+  if (p.encoder === 'libx265' || p.encoder === 'gpu_hevc') {
+    const wanted = p.bit_depth === '10bit' ? 10 : 8
+    if (out.bitDepth !== wanted) {
+      return { ok: false, reason: `成品位深不符：${out.pixFmt}` }
+    }
+  }
+  if (p.encoder === 'libx264' || p.encoder === 'gpu_h264') {
+    if (out.pixFmt !== 'yuv420p') {
+      return { ok: false, reason: `成品不是 8bit yuv420p：${out.pixFmt}` }
+    }
+  }
+  if (out.isHevc && out.codecTag.toLowerCase() !== 'hvc1') {
+    return { ok: false, reason: `HEVC 成品缺少 hvc1 tag：${out.codecTag}` }
+  }
+  if (options.dateMs != null) {
+    if (!creationTagMatches(out, options.dateMs)) {
+      return { ok: false, reason: '成品 creation_time 未正确写入' }
+    }
+    if (!appleTagMatches(out, options.dateMs)) {
+      return { ok: false, reason: '成品 Apple 拍摄日期未正确写入' }
+    }
+  }
+  return { ok: true, reason: '' }
+}
+
+/** 显卡编码失败时的专用中文错误；不含任何「自动改用 CPU 重压」的行为。 */
+export function gpuFailureText(
+  params: CompressParams,
+  tools: ToolPaths | undefined,
+  code: number,
+  stderr: string
+): string {
+  const codec = gpuCodecOfEncoder(params.encoder)
+  const detail = stderr.trim().slice(-800)
+  if (!codec) return `ffmpeg 失败（${code}）：${detail}`
+  const name = tools?.gpuVendor
+    ? gpuEncoderName(tools.gpuVendor, codec)
+    : codec === 'hevc'
+      ? 'hevc_amf / hevc_nvenc'
+      : 'h264_amf / h264_nvenc'
+  const reason = detail || `退出码 ${code}`
+  return `显卡编码失败（${name}）：${reason}，可在「微调参数」里改用 CPU 编码`
+}
+
+function gpuValidationHint(encoder: CompressParams['encoder']): string {
+  return gpuCodecOfEncoder(encoder)
+    ? '（显卡编码不会自动改用 CPU，可重试或在「微调参数」里改用 CPU 编码）'
+    : ''
+}
+
 export async function validateCompressed(options: {
   tempPath: string
   params: CompressParams
@@ -101,48 +192,13 @@ export async function validateCompressed(options: {
   } catch (err) {
     return { ok: false, reason: `成品探测失败：${(err as Error).message}`, probe: null }
   }
-  if (!out.video) return { ok: false, reason: '成品没有视频流', probe: out }
-  if (out.dataStreamCount) {
-    return {
-      ok: false,
-      reason: `成品仍含 ${out.dataStreamCount} 个 data 流（应已剥离）`,
-      probe: out
-    }
-  }
-  const videos = out.streams.filter((s) => s.codec_type === 'video')
-  if (videos.length !== 1) {
-    return { ok: false, reason: `成品含 ${videos.length} 个视频流（应为 1 个）`, probe: out }
-  }
-  if (out.audios.length > 1) {
-    return { ok: false, reason: `成品含 ${out.audios.length} 个音频流（应为至多 1 个）`, probe: out }
-  }
-  if (p.encoder === 'libx265' && out.videoCodec !== 'hevc') {
-    return { ok: false, reason: `成品编码不是 hevc：${out.videoCodec}`, probe: out }
-  }
-  if (p.encoder === 'libx264' && out.videoCodec !== 'h264') {
-    return { ok: false, reason: `成品编码不是 h264：${out.videoCodec}`, probe: out }
-  }
-  if (p.encoder === 'copy' && out.videoCodec !== options.sourceProbe.videoCodec) {
-    return { ok: false, reason: '无损直通成品的视频编码与源片不一致', probe: out }
-  }
-  if (p.encoder === 'libx265' && out.bitDepth !== (p.bit_depth === '10bit' ? 10 : 8)) {
-    return { ok: false, reason: `成品位深不符：${out.pixFmt}`, probe: out }
-  }
-  if (p.encoder === 'libx264' && out.pixFmt !== 'yuv420p') {
-    return { ok: false, reason: `成品不是 8bit yuv420p：${out.pixFmt}`, probe: out }
-  }
-  if (p.encoder !== 'copy' && out.isHevc && out.codecTag.toLowerCase() !== 'hvc1') {
-    return { ok: false, reason: `HEVC 成品缺少 hvc1 tag：${out.codecTag}`, probe: out }
-  }
-  if (p.preserve_metadata && options.dateMs != null) {
-    if (!creationTagMatches(out, options.dateMs)) {
-      return { ok: false, reason: '成品 creation_time 未正确写入', probe: out }
-    }
-    if (!appleTagMatches(out, options.dateMs)) {
-      return { ok: false, reason: '成品 Apple 拍摄日期未正确写入', probe: out }
-    }
-  }
-  return { ok: true, reason: '', probe: out }
+  const check = validateOutputProbe({
+    out,
+    params: p,
+    sourceProbe: options.sourceProbe,
+    dateMs: p.preserve_metadata ? options.dateMs : null
+  })
+  return { ok: check.ok, reason: check.reason, probe: out }
 }
 
 export async function compressFile(options: {
@@ -250,7 +306,7 @@ export async function compressFile(options: {
         ok: false,
         src,
         dst,
-        error: `ffmpeg 失败（${run.code}）：${run.stderr.trim().slice(-800)}`,
+        error: gpuFailureText(params, options.tools, run.code, run.stderr),
         beforeSize,
         afterSize: 0,
         remuxed: false,
@@ -285,7 +341,7 @@ export async function compressFile(options: {
         ok: false,
         src,
         dst,
-        error: `安全校验未通过：${check.reason}`,
+        error: `安全校验未通过：${check.reason}${gpuValidationHint(params.encoder)}`,
         beforeSize,
         afterSize: 0,
         remuxed: false,

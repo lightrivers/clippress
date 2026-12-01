@@ -27,7 +27,9 @@ const BASE =
   process.env.CLIPPRESS_SELFTEST_DIR || 'D:\\AIWorkSpace\\Claude Code\\work\\clippress_selftest\\run'
 const TOOLS = { ffmpeg: FFMPEG, ffprobe: FFPROBE }
 const TARGET = zonedEpoch(2026, 11, 24, 16, 39, 11, 0, SHANGHAI)
-const enabled = process.env.CLIPPRESS_E2E === '1' && process.platform === 'win32'
+// 旧素材（2026-11-24 的 10bit 切片源）不在本机时整组跳过；显卡冒烟见 tests/e2e-gpu.test.ts。
+const enabled =
+  process.env.CLIPPRESS_E2E === '1' && process.platform === 'win32' && fs.existsSync(SRC)
 
 function ff(args: string[]): void {
   execFileSync(FFMPEG, args, { stdio: 'pipe', windowsHide: true })

@@ -5,6 +5,8 @@ import type {
   CompressParams,
   SampleEstimateResponse,
   FfmpegStatus,
+  GpuInfo,
+  GpuVendor,
   Preset,
   RecoveryItem,
   SourceCandidate
@@ -25,9 +27,19 @@ import {
   normalizeParams
 } from '../shared/ui-data'
 import {
+  gpuCodecOfEncoder,
+  gpuEncoderList,
+  gpuParamsForPreset,
+  gpuPresetOverride,
+  gpuPresetSummary,
+  gpuVendorLabel,
+  isGpuEncoder
+} from '../shared/gpu-profiles'
+import {
   GUIDE_CARDS,
   escapeHtml,
-  initHelpEngine
+  initHelpEngine,
+  setDynamicHelp
 } from './help'
 import { formatThreeLayerPreview, parseSmartDateInput } from '../shared/smart-date'
 
@@ -84,6 +96,10 @@ const $ = {
   preferFn: el<HTMLInputElement>('b-prefer-fn'),
   bRecursive: el<HTMLInputElement>('b-b-recursive'),
   ffmpegStatus: el<HTMLButtonElement>('b-ffmpeg-status'),
+  gpuStatus: el<HTMLButtonElement>('b-gpu-status'),
+  accelSeg: el<HTMLDivElement>('b-accel-seg'),
+  accelCpu: el<HTMLButtonElement>('b-accel-cpu'),
+  accelGpu: el<HTMLButtonElement>('b-accel-gpu'),
   dateFname: el<HTMLElement>('b-date-fname'),
   dateInput: el<HTMLInputElement>('b-dp-date'),
   hh: el<HTMLSelectElement>('b-dp-hh'),
@@ -122,6 +138,8 @@ interface UiState {
   sourcePool: SourceCandidate[]
   settings: AppSettings
   ffmpeg: FfmpegStatus | null
+  gpu: GpuInfo | null
+  accel: 'cpu' | 'gpu'
   lastManualDate: string
   dateCtx: { mode: 'A' | 'B'; id: string } | null
 }
@@ -153,9 +171,12 @@ const state: UiState = {
     includeSubdir: true,
     openFolder: true,
     preferFilename: true,
-    lastManualDate: ''
+    lastManualDate: '',
+    accel: 'cpu'
   },
   ffmpeg: null,
+  gpu: null,
+  accel: 'cpu',
   lastManualDate: '',
   dateCtx: null
 }
@@ -166,6 +187,14 @@ function currentPreset(): Preset {
 
 function presetId(): string {
   return currentPreset()?.id ?? 'daily'
+}
+
+function gpuVendor(): GpuVendor | null {
+  return state.gpu?.vendor ?? null
+}
+
+function gpuAvailable(): boolean {
+  return Boolean(state.gpu?.vendor)
 }
 
 function toast(message: string, timeout = 3000): void {
@@ -206,6 +235,136 @@ function debounce<T extends (...args: never[]) => void>(fn: T, wait: number): T 
   }) as T
 }
 
+/* ------------------------------------------------------------------ */
+/* 显卡状态与 CPU / 显卡 切换                                           */
+/* ------------------------------------------------------------------ */
+
+function renderGpuStatus(): void {
+  const pill = $.gpuStatus
+  const text = pill.querySelector('.status-text') as HTMLSpanElement
+  pill.classList.remove('is-ready', 'is-error', 'is-muted', 'is-detecting')
+  const gpu = state.gpu
+  if (!gpu) {
+    text.textContent = '检测显卡…'
+    pill.classList.add('is-detecting')
+    pill.title = '正在检测显卡编码…'
+    setDynamicHelp('gpu_status', {
+      title: '正在检测显卡编码',
+      body: '启动后会用 3 帧极小测试编码确认 AMD AMF / NVIDIA NVENC 是否可用，不读取也不修改你的视频。'
+    })
+    return
+  }
+  if (!gpu.vendor) {
+    text.textContent = '无显卡编码'
+    pill.classList.add('is-muted')
+    pill.title = gpu.label
+    setDynamicHelp('gpu_status', {
+      title: '没有可用的显卡编码',
+      body: `${gpu.label}。可继续用 CPU 编码（H.265 / H.264），画质和体积更好；显卡编码需要 AMD AMF 或 NVIDIA NVENC。`
+    })
+    return
+  }
+  text.textContent = `显卡 ${gpuVendorLabel(gpu.vendor)}`
+  pill.classList.add('is-ready')
+  pill.title = gpu.label
+  const hevcText = gpu.hevc ? (gpu.hevc10 ? '可用（支持 10bit）' : '可用（仅 8bit）') : '不可用'
+  setDynamicHelp('gpu_status', {
+    title: `显卡编码 · ${gpuVendorLabel(gpu.vendor)}`,
+    body: `已检测到 ${gpuEncoderList(gpu.vendor)}：H.265 ${hevcText}，H.264 ${
+      gpu.h264 ? '可用' : '不可用'
+    }。显卡编码比 CPU 快好几倍，同画质下体积稍大。`
+  })
+}
+
+function updateAccelControls(): void {
+  const available = gpuAvailable()
+  const locked = state.running || state.recoveryRunning
+  $.accelCpu.classList.toggle('is-active', state.accel === 'cpu')
+  $.accelGpu.classList.toggle('is-active', state.accel === 'gpu')
+  $.accelCpu.setAttribute('aria-pressed', String(state.accel === 'cpu'))
+  $.accelGpu.setAttribute('aria-pressed', String(state.accel === 'gpu'))
+  $.accelCpu.disabled = locked
+  $.accelGpu.disabled = !available || locked
+  $.accelGpu.dataset.tip = available ? 'accel_switch' : 'accel_unavailable'
+  $.accelGpu.title = locked
+    ? '正在处理，等这一批结束再切换编码方式'
+    : available
+      ? '显卡编码：快好几倍，同画质下体积稍大'
+      : state.gpu
+        ? '未检测到可用的显卡编码器，只能使用 CPU'
+        : '正在检测显卡…'
+}
+
+function presetParamsFor(preset: Preset | undefined): CompressParams {
+  if (!preset) return normalizeParams(state.params)
+  const base = normalizeParams(preset.params)
+  if (state.accel !== 'gpu' || base.encoder === 'copy') return base
+  const vendor = gpuVendor()
+  if (!vendor) return base
+  if (preset.gpu_params) return normalizeParams(preset.gpu_params)
+  return normalizeParams(gpuParamsForPreset(preset.params, vendor, preset.id))
+}
+
+/** 切换 CPU / 显卡时只换编码相关参数，保留用户已调的帧率、分辨率与保护开关。 */
+function keepUserMotion(target: CompressParams, current: CompressParams): CompressParams {
+  return normalizeParams({
+    ...target,
+    fps: current.fps,
+    resolution: current.resolution,
+    preserve_metadata: current.preserve_metadata,
+    anti_reencode: current.anti_reencode
+  })
+}
+
+function setAccel(mode: 'cpu' | 'gpu', notify = true): void {
+  if (state.running || state.recoveryRunning) {
+    if (notify) toast('正在处理，等这一批结束再切换编码方式')
+    return
+  }
+  if (mode === 'gpu' && !gpuAvailable()) {
+    if (notify) toast('未检测到可用的显卡编码器，继续使用 CPU 编码')
+    return
+  }
+  if (state.accel === mode) {
+    updateAccelControls()
+    return
+  }
+  state.accel = mode
+  saveSettings({ accel: mode })
+  const preset = currentPreset()
+  if (preset) state.params = keepUserMotion(presetParamsFor(preset), state.params)
+  syncDrawer()
+  updateAccelControls()
+  renderPresets()
+  renderSummary()
+  applyRisk()
+  renderCards()
+  refreshSampling()
+  if (notify) toast(mode === 'gpu' ? '已切换到显卡编码' : '已切换到 CPU 编码')
+}
+
+function applyGpuInfo(gpu: GpuInfo | null, refresh = true): void {
+  state.gpu = gpu
+  renderGpuStatus()
+  updateAccelControls()
+  if (!refresh) return
+  if (gpu?.vendor && state.settings.accel === 'gpu' && state.accel !== 'gpu') {
+    setAccel('gpu', false)
+    return
+  }
+  if ((!gpu || !gpu.vendor) && state.accel === 'gpu') {
+    setAccel('cpu', false)
+    toast('没有可用的显卡编码，已切回 CPU')
+    return
+  }
+  // 厂商 / 可用性变化会影响预设卡片与摘要文案，统一重绘
+  syncDrawer()
+  renderPresets()
+  renderSummary()
+  renderCards()
+  refreshSampling()
+}
+
 function setFfmpegStatus(status: FfmpegStatus): void {
   state.ffmpeg = status
   const pill = $.ffmpegStatus
@@ -217,6 +376,7 @@ function setFfmpegStatus(status: FfmpegStatus): void {
   else text.textContent = status.source === 'bundled' ? '内置 ffmpeg · 10bit' : 'PATH ffmpeg · 10bit'
   pill.title = status.message
   if (!status.ready) toast(status.message, 6500)
+  applyGpuInfo(status.gpu, false)
   updateStartButtons()
 }
 
@@ -225,23 +385,44 @@ function setFfmpegStatus(status: FfmpegStatus): void {
 /* ------------------------------------------------------------------ */
 
 function renderPresets(): void {
+  const gpuMode = state.accel === 'gpu' && gpuAvailable()
+  const vendor = gpuVendor()
   $.presetCards.innerHTML = state.presets
     .map((preset, index) => {
       const meta = STORY_META[preset.id] ?? {}
       const active = index === state.presetIdx
+      const effective = presetParamsFor(preset)
+      const gpuCodec = gpuCodecOfEncoder(effective.encoder)
+      const gpuCard = gpuMode && Boolean(gpuCodec) && Boolean(vendor)
+      const override = gpuCard && vendor ? gpuPresetOverride(vendor, preset.id) : null
+      const badge = gpuCard
+        ? override?.badge ?? preset.badge ?? meta.badge ?? ''
+        : preset.badge ?? meta.badge ?? ''
+      let spec: string
+      if (!gpuMode) {
+        spec = preset.summary ?? meta.summary ?? ''
+      } else if (gpuCard && vendor) {
+        spec = gpuPresetSummary(vendor, effective)
+      } else if (effective.encoder === 'copy') {
+        spec = '无损直通 · 无需编码，与显卡无关'
+      } else {
+        spec = preset.summary ?? meta.summary ?? ''
+      }
       return (
         `<button type="button" class="story-card${active ? ' is-selected' : ''}" data-preset="${index}" data-tip="preset_${escapeHtml(preset.id)}">` +
         '<div class="story-head"><div class="story-left-head">' +
         `<div class="story-icon">${presetIcon(index)}</div>` +
         `<div class="story-title">${escapeHtml(preset.name)}</div></div>` +
-        `<span class="stamp-badge">${escapeHtml(preset.badge ?? meta.badge ?? '')}</span></div>` +
+        `<span class="stamp-badge">${escapeHtml(badge)}</span></div>` +
         `<div class="story-desc">${escapeHtml(preset.scene ?? meta.scene ?? '')}</div>` +
-        `<div class="story-spec">${escapeHtml(preset.summary ?? meta.summary ?? '')}</div>` +
+        `<div class="story-spec">${escapeHtml(spec)}</div>` +
         '</button>'
       )
     })
     .join('')
-  $.curTag.textContent = currentPreset()?.shortName ?? '当前配置'
+  const cur = currentPreset()
+  const curGpu = gpuMode && cur && gpuCodecOfEncoder(presetParamsFor(cur).encoder)
+  $.curTag.textContent = `${cur?.shortName ?? '当前配置'}${curGpu ? ' · 显卡' : ''}`
   $.presetCards.querySelectorAll<HTMLButtonElement>('[data-preset]').forEach((button) => {
     button.addEventListener('click', () => {
       if (state.running) return
@@ -265,7 +446,7 @@ function applyPreset(index: number): void {
   const preset = state.presets[index]
   if (!preset) return
   state.presetIdx = index
-  state.params = normalizeParams(preset.params)
+  state.params = presetParamsFor(preset)
   state.outCfg.subdir = preset.suggest_subdir || '_output'
   state.outCfg.suffix = preset.suggest_suffix ?? '_REC'
   state.outCfg.mode = state.settings.outputMode
@@ -286,12 +467,19 @@ function applyPreset(index: number): void {
 }
 
 function renderSummary(): void {
-  $.curTag.textContent = currentPreset()?.shortName ?? '当前配置'
-  $.summaryText.textContent = formatParamSummary(state.params, {
-    mode: state.outCfg.mode,
-    subdir: state.outCfg.subdir,
-    suffix: state.outCfg.suffix
-  })
+  const gpuMode = state.accel === 'gpu' && gpuAvailable()
+  const cur = currentPreset()
+  const curGpu = gpuMode && cur && gpuCodecOfEncoder(presetParamsFor(cur).encoder)
+  $.curTag.textContent = `${cur?.shortName ?? '当前配置'}${curGpu ? ' · 显卡' : ''}`
+  $.summaryText.textContent = formatParamSummary(
+    state.params,
+    {
+      mode: state.outCfg.mode,
+      subdir: state.outCfg.subdir,
+      suffix: state.outCfg.suffix
+    },
+    gpuVendor()
+  )
 }
 
 function fillSelect(
@@ -306,11 +494,25 @@ function fillSelect(
   if (select.value !== value) select.value = options[0]?.value ?? ''
 }
 
+/** 编码器下拉：没检测到显卡时，两个显卡选项置灰并注明原因。 */
+function fillEncoderSelect(value: string): void {
+  const select = el<HTMLSelectElement>('bw-encoder')
+  const available = gpuAvailable()
+  select.innerHTML = ENCODER_OPTIONS.map((option) => {
+    const gpuOption = option.value === 'gpu_hevc' || option.value === 'gpu_h264'
+    const disabled = gpuOption && !available
+    const label = disabled ? `${option.label}（不可用）` : option.label
+    return `<option value="${escapeHtml(option.value)}"${disabled ? ' disabled' : ''}>${escapeHtml(label)}</option>`
+  }).join('')
+  select.value = value
+  if (select.value !== value) select.value = 'libx265'
+}
+
 function syncDrawer(): void {
   const p = state.params
   const isCopy = p.encoder === 'copy'
-  const isX264 = p.encoder === 'libx264'
-  fillSelect(el<HTMLSelectElement>('bw-encoder'), ENCODER_OPTIONS, p.encoder)
+  const isX264 = p.encoder === 'libx264' || p.encoder === 'gpu_h264'
+  fillEncoderSelect(p.encoder)
   fillSelect(el<HTMLSelectElement>('bw-bitdepth'), BITDEPTH_OPTIONS, p.bit_depth)
   fillSelect(el<HTMLSelectElement>('bw-fps'), FPS_OPTIONS, p.fps)
   fillSelect(el<HTMLSelectElement>('bw-res'), RES_OPTIONS, p.resolution)
@@ -364,6 +566,8 @@ function readDrawerParams(): CompressParams {
 
 function onDrawerEdit(): void {
   state.params = readDrawerParams()
+  // 在抽屉里直接选显卡编码，等同于把顶部开关切到显卡
+  state.accel = isGpuEncoder(state.params.encoder) ? 'gpu' : 'cpu'
   state.outCfg.mode = $.outMode.value === 'custom' ? 'custom' : 'source'
   state.outCfg.dir = $.customDir.value
   state.outCfg.subdir = $.dstSubdir.value || '_output'
@@ -376,9 +580,12 @@ function onDrawerEdit(): void {
     outputMode: state.outCfg.mode,
     customDir: state.outCfg.dir,
     subdir: state.outCfg.subdir,
-    suffix: state.outCfg.suffix
+    suffix: state.outCfg.suffix,
+    accel: state.accel
   })
   syncDrawer()
+  updateAccelControls()
+  renderPresets()
   applyRisk()
   renderSummary()
   renderCards()
@@ -632,6 +839,7 @@ function updateStartButtons(): void {
     state.running || state.recoveryRunning || state.queue.length === 0 || checked === 0 || !state.ffmpeg?.ready
   $.stopBtn.disabled = !state.running
   $.stopRecoverBtn.disabled = !state.recoveryRunning
+  updateAccelControls()
 }
 
 async function addPaths(paths: string[]): Promise<void> {
@@ -1319,16 +1527,22 @@ function bindStaticEvents(): void {
   el<HTMLButtonElement>('bw-save').addEventListener('click', async () => {
     const preset = currentPreset()
     if (!preset) return
-    preset.params = { ...state.params }
-    state.presets = await api.savePresets(state.presets)
-    toast(`已保存到「${preset.name}」`)
+    if (state.accel === 'gpu' && isGpuEncoder(state.params.encoder)) {
+      preset.gpu_params = { ...state.params }
+      state.presets = await api.savePresets(state.presets)
+      toast(`已保存显卡参数到「${preset.name}」`)
+    } else {
+      preset.params = { ...state.params }
+      state.presets = await api.savePresets(state.presets)
+      toast(`已保存到「${preset.name}」`)
+    }
     renderPresets()
   })
   el<HTMLButtonElement>('bw-reset').addEventListener('click', async () => {
     if (!window.confirm('恢复三档默认预设并覆盖保存的修改？')) return
     state.presets = await api.resetPresets()
     state.presetIdx = 0
-    state.params = normalizeParams(state.presets[0]?.params)
+    state.params = presetParamsFor(state.presets[0])
     state.outCfg.subdir = state.presets[0]?.suggest_subdir ?? '_output'
     state.outCfg.suffix = state.presets[0]?.suggest_suffix ?? '_REC'
     syncDrawer()
@@ -1337,6 +1551,25 @@ function bindStaticEvents(): void {
     applyRisk()
     renderCards()
     toast('已恢复出厂预设')
+  })
+
+  $.accelCpu.addEventListener('click', () => setAccel('cpu'))
+  $.accelGpu.addEventListener('click', () => setAccel('gpu'))
+  $.gpuStatus.addEventListener('click', () => {
+    if (!state.gpu) {
+      toast('正在检测显卡编码…')
+      return
+    }
+    if (!state.gpu.vendor) {
+      toast(state.gpu.label, 5000)
+      return
+    }
+    toast(
+      `已检测到 ${gpuEncoderList(state.gpu.vendor)} · H.265 ${
+        state.gpu.hevc10 ? '支持 10bit' : '仅 8bit'
+      } · H.264 ${state.gpu.h264 ? '可用' : '不可用'}`,
+      6000
+    )
   })
 
   el<HTMLButtonElement>('b-mode-a').addEventListener('click', () => setRecoveryMode('A'))
@@ -1448,6 +1681,8 @@ function bindStaticEvents(): void {
 }
 
 function bindIpcEvents(): void {
+  api.onGpuDetected((gpu) => applyGpuInfo(gpu, true))
+
   api.onCompressProgress((event) => {
     const item = state.queue.find((entry) => entry.id === event.itemId)
     if (item) {
@@ -1569,6 +1804,8 @@ async function boot(): Promise<void> {
     }))
     state.settings = startup.settings
     state.lastManualDate = startup.settings.lastManualDate || ''
+    state.accel =
+      startup.settings.accel === 'gpu' && startup.ffmpeg.gpu?.vendor ? 'gpu' : 'cpu'
     state.outCfg = {
       mode: startup.settings.outputMode,
       dir: startup.settings.customDir,
@@ -1578,9 +1815,10 @@ async function boot(): Promise<void> {
     $.includeSubdir.checked = startup.settings.includeSubdir
     $.openFolder.checked = startup.settings.openFolder
     $.preferFn.checked = startup.settings.preferFilename
-    state.params = normalizeParams(state.presets[0]?.params)
     state.presetIdx = 0
+    // 先落地 ffmpeg / 显卡状态，再按当前 CPU/显卡模式取预设参数
     setFfmpegStatus(startup.ffmpeg)
+    state.params = presetParamsFor(state.presets[0])
     syncDrawer()
     renderPresets()
     renderSummary()

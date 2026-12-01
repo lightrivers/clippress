@@ -16,7 +16,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   includeSubdir: true,
   openFolder: true,
   preferFilename: true,
-  lastManualDate: ''
+  lastManualDate: '',
+  accel: 'cpu'
 }
 
 function userDataFile(name: string): string {
@@ -51,7 +52,8 @@ export class Store {
         suffix: String(raw.suffix ?? DEFAULT_SETTINGS.suffix),
         includeSubdir: raw.includeSubdir !== false,
         openFolder: raw.openFolder !== false,
-        preferFilename: raw.preferFilename !== false
+        preferFilename: raw.preferFilename !== false,
+        accel: raw.accel === 'gpu' ? 'gpu' : 'cpu'
       }
     } catch {
       return { ...DEFAULT_SETTINGS }

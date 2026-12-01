@@ -7,6 +7,7 @@ import type {
   CompressProgressEvent,
   CompressStartPayload,
   FfmpegStatus,
+  GpuInfo,
   OpenFolderRequest,
   Preset,
   RecoveryFinishedPayload,
@@ -46,5 +47,6 @@ export interface ClipPressApi {
   openOutput(request: OpenFolderRequest): Promise<void>
   revealPath(filePath: string): Promise<void>
   getFfmpegStatus(): Promise<FfmpegStatus>
+  onGpuDetected(cb: (gpu: GpuInfo) => void): () => void
   getPlatform(): string
 }

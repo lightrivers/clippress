@@ -9,6 +9,7 @@ import type {
   CompressProgressEvent,
   CompressStartPayload,
   CompressParams,
+  GpuInfo,
   OpenFolderRequest,
   Preset,
   RecoveryFinishedPayload,
@@ -627,6 +628,17 @@ export function abortAllJobs(): void {
   compressAbort?.abort()
   recoveryAbort?.abort()
   sampleAbort?.abort()
+}
+
+/**
+ * 启动时异步检测完显卡后调用：把结果补进启动状态、让后续命令构建拿到厂商，
+ * 并通知已经打开的渲染进程（窗口显示不等检测）。
+ */
+export function setGpuInfo(gpu: GpuInfo): void {
+  if (!ctx) return
+  ctx.ffmpeg = { ...ctx.ffmpeg, gpu }
+  ctx.tools.gpuVendor = gpu.vendor
+  send(IPC.gpuDetected, gpu)
 }
 
 export function getFfmpegStatus(): FfmpegStatus | null {

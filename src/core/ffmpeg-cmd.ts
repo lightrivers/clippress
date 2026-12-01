@@ -1,5 +1,11 @@
 import path from 'node:path'
 import type { CompressParams } from '../shared/types'
+import {
+  gpuCodecLabel,
+  gpuCodecOfEncoder,
+  gpuVideoArgs,
+  type GpuCodec
+} from '../shared/gpu-profiles'
 import { formatAppleTag, formatUtcTag } from './dates'
 import { fractionText, reduceFraction, type MediaProbe } from './probe'
 import { normalizeParams, RECOVER_EXTS } from './presets'
@@ -76,31 +82,65 @@ export function hwDecodeArgs(platform: string = process.platform): string[] {
   return []
 }
 
+/** 试压输出裸码流时的容器格式：与编码器对应。 */
+export function rawCodecFormat(encoder: CompressParams['encoder']): 'h264' | 'hevc' {
+  return encoder === 'libx264' || encoder === 'gpu_h264' ? 'h264' : 'hevc'
+}
+
+/** 显卡编码缺少厂商信息时的统一中文错误（绝不静默退回 CPU）。 */
+function requireGpuVendor(tools: ToolPaths, codec: GpuCodec): 'nvidia' | 'amd' {
+  if (!tools.gpuVendor) {
+    throw new Error(
+      `未检测到可用的显卡编码器，无法使用 ${gpuCodecLabel(codec)} 显卡编码；` +
+        '请在「微调参数」里改用 CPU 编码'
+    )
+  }
+  return tools.gpuVendor
+}
+
 /** 视频编码参数（编码器 / 限速 / 帧率 / 缩放 / 色彩），压制与抽样试压共用，保证两边一致。 */
-export function videoEncodeArgs(p: CompressParams, probe: MediaProbe): string[] {
+export function videoEncodeArgs(
+  p: CompressParams,
+  probe: MediaProbe,
+  tools: ToolPaths = DEFAULT_TOOLS
+): string[] {
   const args: string[] = []
-    if (p.encoder === 'libx264') {
-      args.push('-c:v', 'libx264', '-pix_fmt', 'yuv420p')
-      args.push('-preset', p.speed, '-crf', String(p.crf))
-    } else {
-      const pixFmt = p.bit_depth === '10bit' ? 'yuv420p10le' : 'yuv420p'
-      args.push('-c:v', 'libx265', '-pix_fmt', pixFmt)
-      args.push('-preset', p.speed, '-crf', String(p.crf))
-      const profile = p.bit_depth === '10bit' ? 'main10' : 'main'
-      args.push('-x265-params', `profile=${profile}:aq-mode=3`)
-      args.push('-tag:v', 'hvc1')
-    }
-    if (p.maxrate_enabled) {
-      const mbps = p.maxrate_mbps
-      args.push('-maxrate', `${mbps}M`, '-bufsize', `${mbps * 2}M`)
-    }
-    const fpsFrac = fpsOutputFraction(probe, p.fps)
-    if (fpsFrac) args.push('-r', fractionText(fpsFrac))
-    if (p.resolution !== 'source') {
-      const width = p.resolution === '1080p' ? 1920 : 1280
-      args.push('-vf', `scale='min(${width},iw)':-2:flags=lanczos`)
-    }
-    args.push(...colorArgs(probe))
+  const gpuCodec = gpuCodecOfEncoder(p.encoder)
+  if (gpuCodec) {
+    const vendor = requireGpuVendor(tools, gpuCodec)
+    args.push(
+      ...gpuVideoArgs({
+        vendor,
+        codec: gpuCodec,
+        crf: p.crf,
+        bitDepth: p.bit_depth,
+        speed: p.speed,
+        maxrateMbps: p.maxrate_enabled ? p.maxrate_mbps : null
+      })
+    )
+  } else if (p.encoder === 'libx264') {
+    args.push('-c:v', 'libx264', '-pix_fmt', 'yuv420p')
+    args.push('-preset', p.speed, '-crf', String(p.crf))
+  } else {
+    const pixFmt = p.bit_depth === '10bit' ? 'yuv420p10le' : 'yuv420p'
+    args.push('-c:v', 'libx265', '-pix_fmt', pixFmt)
+    args.push('-preset', p.speed, '-crf', String(p.crf))
+    const profile = p.bit_depth === '10bit' ? 'main10' : 'main'
+    args.push('-x265-params', `profile=${profile}:aq-mode=3`)
+    args.push('-tag:v', 'hvc1')
+  }
+  // 显卡编码的限速已经写进 gpuVideoArgs，避免重复追加
+  if (p.maxrate_enabled && !gpuCodec) {
+    const mbps = p.maxrate_mbps
+    args.push('-maxrate', `${mbps}M`, '-bufsize', `${mbps * 2}M`)
+  }
+  const fpsFrac = fpsOutputFraction(probe, p.fps)
+  if (fpsFrac) args.push('-r', fractionText(fpsFrac))
+  if (p.resolution !== 'source') {
+    const width = p.resolution === '1080p' ? 1920 : 1280
+    args.push('-vf', `scale='min(${width},iw)':-2:flags=lanczos`)
+  }
+  args.push(...colorArgs(probe))
   return args
 }
 
@@ -139,9 +179,9 @@ export function buildSampleCommand(options: {
     '-an',
     '-sn',
     '-dn',
-    ...videoEncodeArgs(p, options.probe),
+    ...videoEncodeArgs(p, options.probe, tools),
     '-f',
-    p.encoder === 'libx264' ? 'h264' : 'hevc',
+    rawCodecFormat(p.encoder),
     options.out
   ]
 }
@@ -190,7 +230,7 @@ export function buildCompressCommand(options: {
     cmd.push('-c', 'copy')
     if (probe.isHevc) cmd.push('-tag:v', 'hvc1')
   } else {
-    cmd.push(...videoEncodeArgs(p, probe))
+    cmd.push(...videoEncodeArgs(p, probe, tools))
     if (p.audio === 'copy') cmd.push('-c:a', 'copy')
     else if (p.audio === 'aac192') cmd.push('-c:a', 'aac', '-b:a', '192k')
     else cmd.push('-c:a', 'aac', '-b:a', '128k')

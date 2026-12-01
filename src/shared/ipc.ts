@@ -26,6 +26,7 @@ export const IPC = {
   listSources: 'recovery:list-sources',
   openOutput: 'shell:open-output',
   revealPath: 'shell:reveal-path',
+  gpuDetected: 'app:gpu-detected',
   showError: 'app:show-error'
 } as const
 
