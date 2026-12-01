@@ -2344,6 +2344,35 @@ async function dropToBWell(kind: 'source' | 'output', paths: string[]): Promise<
 /* events                                                              */
 /* ------------------------------------------------------------------ */
 
+let appVersion = ''
+
+function setMaximizedUi(maximized: boolean): void {
+  const button = el<HTMLButtonElement>('b-win-max')
+  button.classList.toggle('is-maximized', maximized)
+  const label = maximized ? '还原' : '最大化'
+  button.title = label
+  button.setAttribute('aria-label', label)
+}
+
+function setAppMenu(open: boolean): void {
+  const menu = el<HTMLDivElement>('b-app-menu')
+  const button = el<HTMLButtonElement>('b-app-menu-btn')
+  menu.classList.toggle('is-open', open)
+  button.classList.toggle('is-open', open)
+  button.setAttribute('aria-expanded', String(open))
+}
+
+/** 当前页签的「打开视频」入口：菜单和 Ctrl+O 共用。 */
+function openFilesForActiveTab(): void {
+  if (state.tab === 'compress') {
+    void api.chooseFiles().then((paths) => addPaths(paths))
+  } else if (state.tab === 'trim') {
+    void api.chooseFiles().then((paths) => addTrimPaths(paths))
+  } else {
+    void api.chooseFiles().then((paths) => addRecoveryA(paths))
+  }
+}
+
 function bindStaticEvents(): void {
   document.querySelectorAll<HTMLButtonElement>('[data-tab]').forEach((button) => {
     button.addEventListener('click', () => {
@@ -2544,9 +2573,56 @@ function bindStaticEvents(): void {
     if (state.sourceDir && state.outputDir) scanModeBDebounced()
   })
 
-  el<HTMLButtonElement>('b-open-guide').addEventListener('click', () => {
-    el<HTMLDivElement>('b-modal-guide').classList.add('is-open')
+  // 自绘顶栏：窗口控制 + 应用菜单
+  el<HTMLButtonElement>('b-win-min').addEventListener('click', () => void api.minimizeWindow())
+  el<HTMLButtonElement>('b-win-max').addEventListener('click', () => void api.toggleMaximizeWindow())
+  el<HTMLButtonElement>('b-win-close').addEventListener('click', () => void api.closeWindow())
+
+  const appMenu = el<HTMLDivElement>('b-app-menu')
+  const appMenuButton = el<HTMLButtonElement>('b-app-menu-btn')
+  appMenuButton.addEventListener('click', (event) => {
+    event.stopPropagation()
+    setAppMenu(!appMenu.classList.contains('is-open'))
   })
+  appMenu.querySelectorAll<HTMLButtonElement>('[data-app-menu]').forEach((item) => {
+    item.addEventListener('click', () => {
+      setAppMenu(false)
+      switch (item.dataset.appMenu) {
+        case 'open':
+          openFilesForActiveTab()
+          break
+        case 'drawer':
+          setDrawer(true)
+          break
+        case 'guide':
+          el<HTMLDivElement>('b-modal-guide').classList.add('is-open')
+          break
+        case 'devtools':
+          void api.toggleDevTools()
+          break
+        case 'about':
+          toast(appVersion ? `ClipPress · 轻压影匣 v${appVersion}` : 'ClipPress · 轻压影匣', 5000)
+          break
+        case 'quit':
+          void api.quitApp()
+          break
+      }
+    })
+  })
+  document.addEventListener('click', (event) => {
+    if (!appMenu.classList.contains('is-open')) return
+    const target = event.target as Node | null
+    if (target && (appMenu.contains(target) || appMenuButton.contains(target))) return
+    setAppMenu(false)
+  })
+
+  // 顶栏拖拽区双击最大化 / 还原（窗口按钮与页签不参与）
+  el<HTMLElement>('b-titlebar').addEventListener('dblclick', (event) => {
+    const target = event.target as HTMLElement | null
+    if (target?.closest('button, .pill-nav, .win-controls, .app-menu')) return
+    void api.toggleMaximizeWindow()
+  })
+
   document.querySelectorAll<HTMLButtonElement>('[data-bclose]').forEach((button) => {
     button.addEventListener('click', () => {
       const id = button.dataset.bclose
@@ -2600,6 +2676,17 @@ function bindStaticEvents(): void {
   document.addEventListener('keydown', (event) => {
     const target = event.target as HTMLElement | null
     const editable = Boolean(target && ['INPUT', 'SELECT', 'TEXTAREA'].includes(target.tagName))
+    // 窗口级快捷键：输入框里也要生效
+    if ((event.ctrlKey || event.metaKey) && event.shiftKey && (event.key === 'i' || event.key === 'I')) {
+      event.preventDefault()
+      void api.toggleDevTools()
+      return
+    }
+    if ((event.ctrlKey || event.metaKey) && (event.key === 'q' || event.key === 'Q')) {
+      event.preventDefault()
+      void api.quitApp()
+      return
+    }
     // 裁剪页优先吃掉自己的快捷键（I/O/←/→/Shift+←/→/空格），其余照旧
     if (state.tab === 'trim') {
       const action = trimKeyAction(event, { editable })
@@ -2610,10 +2697,11 @@ function bindStaticEvents(): void {
       }
     }
     if (editable) return
-    if ((event.key === 'i' || event.key === 'I') && state.tab === 'compress') {
+    if ((event.key === 'i' || event.key === 'I') && !event.ctrlKey && !event.metaKey && !event.altKey && state.tab === 'compress') {
       setDrawer(!$.drawer.classList.contains('is-open'))
     } else if (event.key === 'Escape') {
       setDrawer(false)
+      setAppMenu(false)
       document.querySelectorAll<HTMLDivElement>('.modal-mask.is-open').forEach((mask) => mask.classList.remove('is-open'))
     } else if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
       event.preventDefault()
@@ -2622,13 +2710,7 @@ function bindStaticEvents(): void {
       else void startRecovery(state.recoveryMode)
     } else if ((event.ctrlKey || event.metaKey) && (event.key === 'o' || event.key === 'O')) {
       event.preventDefault()
-      if (state.tab === 'compress') {
-        void api.chooseFiles().then((paths) => addPaths(paths))
-      } else if (state.tab === 'trim') {
-        void api.chooseFiles().then((paths) => addTrimPaths(paths))
-      } else {
-        void api.chooseFiles().then((paths) => addRecoveryA(paths))
-      }
+      openFilesForActiveTab()
     }
   })
 
@@ -2655,6 +2737,8 @@ function updateSampleProgress(item: CompressItem): void {
 }
 
 function bindIpcEvents(): void {
+  api.onWindowMaximized((maximized) => setMaximizedUi(maximized))
+  void api.isWindowMaximized().then(setMaximizedUi)
   api.onGpuDetected((gpu) => applyGpuInfo(gpu, true))
 
   api.onEstimateProgress((event) => {
@@ -2847,6 +2931,7 @@ async function boot(): Promise<void> {
 
   try {
     const startup = await api.getStartupState()
+    appVersion = startup.version
     logStartup('renderer:startup-state', {
       ready: startup.ffmpeg.ready,
       pending: startup.ffmpeg.pending,

@@ -71,4 +71,13 @@ export interface ClipPressApi {
   /** 是否开启启动耗时诊断（设置 CLIPPRESS_STARTUP_LOG 时为 true）。 */
   startupTiming: boolean
   getPlatform(): string
+  /* ---- 自绘顶栏 / 无边框窗口 ---- */
+  minimizeWindow(): Promise<void>
+  toggleMaximizeWindow(): Promise<void>
+  closeWindow(): Promise<void>
+  isWindowMaximized(): Promise<boolean>
+  /** 最大化 / 还原 / 全屏状态变化。 */
+  onWindowMaximized(cb: (maximized: boolean) => void): () => void
+  quitApp(): Promise<void>
+  toggleDevTools(): Promise<void>
 }

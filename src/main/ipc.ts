@@ -813,6 +813,25 @@ export function registerIpc(context: Context): void {
 
   ipcMain.handle(IPC.setManualDate, async () => undefined)
   ipcMain.handle(IPC.pickSource, async () => undefined)
+
+  /* ---- 自绘顶栏：窗口控制 ---- */
+  ipcMain.handle(IPC.windowMinimize, () => {
+    win.minimize()
+  })
+  ipcMain.handle(IPC.windowToggleMaximize, () => {
+    if (win.isMaximized()) win.unmaximize()
+    else win.maximize()
+  })
+  ipcMain.handle(IPC.windowClose, () => {
+    win.close()
+  })
+  ipcMain.handle(IPC.windowIsMaximized, () => win.isMaximized())
+  ipcMain.handle(IPC.appQuit, () => {
+    app.quit()
+  })
+  ipcMain.handle(IPC.appToggleDevTools, () => {
+    win.webContents.toggleDevTools()
+  })
 }
 
 export function abortAllJobs(): void {

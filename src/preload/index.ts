@@ -109,7 +109,18 @@ const api: ClipPressApi = {
     return () => ipcRenderer.removeListener(IPC.ffmpegStatus, listener)
   },
   startupTiming: Boolean(process.env['CLIPPRESS_STARTUP_LOG']),
-  getPlatform: () => process.platform
+  getPlatform: () => process.platform,
+  minimizeWindow: () => ipcRenderer.invoke(IPC.windowMinimize),
+  toggleMaximizeWindow: () => ipcRenderer.invoke(IPC.windowToggleMaximize),
+  closeWindow: () => ipcRenderer.invoke(IPC.windowClose),
+  isWindowMaximized: () => ipcRenderer.invoke(IPC.windowIsMaximized),
+  onWindowMaximized: (cb: (maximized: boolean) => void) => {
+    const listener = (_: unknown, maximized: boolean): void => cb(Boolean(maximized))
+    ipcRenderer.on(IPC.windowMaximized, listener)
+    return () => ipcRenderer.removeListener(IPC.windowMaximized, listener)
+  },
+  quitApp: () => ipcRenderer.invoke(IPC.appQuit),
+  toggleDevTools: () => ipcRenderer.invoke(IPC.appToggleDevTools)
 }
 
 contextBridge.exposeInMainWorld('clippress', api)
