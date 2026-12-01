@@ -41,6 +41,22 @@ export function extrapolateMB(options: {
   return Number(((totalBits / 8 / 1024 / 1024) * 1.005 + 0.05).toFixed(1))
 }
 
+/**
+ * 各段并行试压时，把每段自己的 0~100 按秒数加权，合成整体 0~100 进度。
+ * 单段时就是它自己的进度；三段各 3 秒时，任一段跑完 = 33.3%。
+ * 上限压到 99.5，最后一小截留给「读文件大小、算音频」的收尾，完成时再报 100。
+ */
+export function sampleProgressPercent(segments: SampleSegment[], segPct: number[]): number {
+  const total = segments.reduce((sum, seg) => sum + Math.max(0, seg.seconds), 0)
+  if (!(total > 0)) return 0
+  let done = 0
+  segments.forEach((seg, index) => {
+    const pct = Math.max(0, Math.min(100, segPct[index] ?? 0))
+    done += (pct / 100) * Math.max(0, seg.seconds)
+  })
+  return Math.min(99.5, Number(((done / total) * 100).toFixed(1)))
+}
+
 export interface SampleEstimateResult {
   ok: boolean
   mb: number
@@ -55,6 +71,8 @@ export async function sampleEstimate(options: {
   signal?: AbortSignal
   probe?: MediaProbe
   hwDecode?: boolean
+  /** 0~100：各段进度按秒数加权汇总后的整体试压进度，用于界面显示细进度条 */
+  onProgress?: (percent: number) => void
 }): Promise<SampleEstimateResult> {
   const tools = options.tools ?? DEFAULT_TOOLS
   const params = normalizeParams(options.params)
@@ -65,15 +83,41 @@ export async function sampleEstimate(options: {
   const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'clippress-est-'))
   let bytes = 0
   let seconds = 0
+  // 各段并行跑，进度按各段秒数加权汇总；整数百分比变化时才推送，避免刷屏
+  const segPct = segments.map(() => 0)
+  let lastEmit = -1
+  const emitProgress = (): void => {
+    if (!options.onProgress) return
+    const percent = sampleProgressPercent(segments, segPct)
+    const rounded = Math.floor(percent)
+    if (rounded > lastEmit) {
+      lastEmit = rounded
+      options.onProgress(percent)
+    }
+  }
   // 各段并行试压（显卡解码 + 多进程，4K 素材约 30 秒 → 10 秒）；显卡解码失败的段退回 CPU 解码重试
   const runSegment = async (seg: SampleSegment, i: number): Promise<{ bytes: number; stopped?: boolean; error?: string }> => {
     const out = path.join(dir, `seg${i}.${rawCodecFormat(params.encoder)}`)
     try {
       const build = (hwDecode: boolean): string[] =>
         buildSampleCommand({ src: probe.path, out, startSec: seg.start, seconds: seg.seconds, probe, params, tools, hwDecode })
-      let res = await runFfmpegProgress(build(options.hwDecode !== false), { duration: seg.seconds, signal: options.signal })
+      const onSegProgress = (pct: number): void => {
+        segPct[i] = pct
+        emitProgress()
+      }
+      let res = await runFfmpegProgress(build(options.hwDecode !== false), {
+        duration: seg.seconds,
+        signal: options.signal,
+        onProgress: onSegProgress
+      })
       if (!res.stopped && res.code !== 0 && options.hwDecode !== false) {
-        res = await runFfmpegProgress(build(false), { duration: seg.seconds, signal: options.signal })
+        // 去掉显卡解码重试时，这一段从头再来：进度归零，避免条子倒退后不动
+        segPct[i] = 0
+        res = await runFfmpegProgress(build(false), {
+          duration: seg.seconds,
+          signal: options.signal,
+          onProgress: onSegProgress
+        })
       }
       if (res.stopped) return { bytes: 0, stopped: true }
       if (res.code !== 0 || !fs.existsSync(out)) {
@@ -101,5 +145,6 @@ export async function sampleEstimate(options: {
     { hasAudio: probe.audios.length > 0, audioKbps: Math.round(probe.audioBitRate / 1000) },
     params.audio
   )
+  options.onProgress?.(100)
   return { ok: true, mb: extrapolateMB({ sampleBytes: bytes, sampleSeconds: seconds, duration: probe.duration, audioKbps }) }
 }

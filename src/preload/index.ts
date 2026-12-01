@@ -5,6 +5,7 @@ import type {
   AppSettings,
   CompressParams,
   SampleEstimateResponse,
+  EstimateProgressEvent,
   CompressFinishedPayload,
   CompressProgressEvent,
   CompressStartPayload,
@@ -38,6 +39,11 @@ const api: ClipPressApi = {
   sampleEstimate: (filePath: string, params: CompressParams): Promise<SampleEstimateResponse> =>
     ipcRenderer.invoke(IPC.sampleEstimate, filePath, params),
   cancelEstimate: () => ipcRenderer.invoke(IPC.cancelEstimate),
+  onEstimateProgress: (cb: (event: EstimateProgressEvent) => void) => {
+    const listener = (_: unknown, event: EstimateProgressEvent): void => cb(event)
+    ipcRenderer.on(IPC.estimateProgress, listener)
+    return () => ipcRenderer.removeListener(IPC.estimateProgress, listener)
+  },
   onCompressProgress: (cb: (event: CompressProgressEvent) => void) => {
     const listener = (_: unknown, event: CompressProgressEvent): void => cb(event)
     ipcRenderer.on(IPC.compressProgress, listener)

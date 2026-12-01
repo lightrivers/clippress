@@ -99,6 +99,8 @@ export interface CompressItem {
   sampleEstMB: number
   sampleKey: string
   sampleState: 'idle' | 'running' | 'done' | 'error'
+  /** 试压进度 0~100，仅 sampleState === 'running' 时有意义 */
+  sampleProgress: number
   shootDate: number | null
   shootDateSource: string
   checked: boolean
@@ -119,6 +121,12 @@ export interface SampleEstimateResponse {
   mb: number
   stopped?: boolean
   error?: string
+}
+
+/** 抽样试压的进度推送：path 对应用户队列里的源文件，percent 为三段加权后的整体进度。 */
+export interface EstimateProgressEvent {
+  path: string
+  percent: number
 }
 
 export interface RecoveryItem {

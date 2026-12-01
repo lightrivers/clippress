@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { extrapolateMB, sampleSegments } from '../src/core/estimate'
+import { extrapolateMB, sampleProgressPercent, sampleSegments } from '../src/core/estimate'
 
 describe('抽样试压预估', () => {
   it('短片整条试压', () => {
@@ -26,5 +26,24 @@ describe('抽样试压预估', () => {
     const mb = extrapolateMB({ sampleBytes: 694979, sampleSeconds: 9, duration: 380.83, audioKbps: 320 })
     expect(mb).toBeGreaterThan(43.4 * 0.9)
     expect(mb).toBeLessThan(43.4 * 1.1)
+  })
+
+  it('试压进度按各段秒数加权：三段都空为 0，全满封顶 99.5', () => {
+    const segs = [{ start: 0, seconds: 3 }, { start: 100, seconds: 3 }, { start: 200, seconds: 3 }]
+    expect(sampleProgressPercent(segs, [0, 0, 0])).toBe(0)
+    expect(sampleProgressPercent(segs, [100, 0, 0])).toBeCloseTo(33.3, 1)
+    expect(sampleProgressPercent(segs, [100, 100, 0])).toBeCloseTo(66.7, 1)
+    expect(sampleProgressPercent(segs, [100, 100, 100])).toBe(99.5)
+  })
+
+  it('试压进度按秒数加权，不是简单平均', () => {
+    const segs = [{ start: 0, seconds: 6 }, { start: 50, seconds: 3 }]
+    expect(sampleProgressPercent(segs, [100, 0])).toBeCloseTo(66.7, 1)
+    expect(sampleProgressPercent(segs, [0, 100])).toBeCloseTo(33.3, 1)
+  })
+
+  it('单段（短片整条试压）时进度就是该段自己的百分比', () => {
+    expect(sampleProgressPercent([{ start: 0, seconds: 10 }], [45])).toBe(45)
+    expect(sampleProgressPercent([{ start: 0, seconds: 0 }], [45])).toBe(0)
   })
 })
