@@ -202,7 +202,7 @@ jobs:
           body: |
             ## ClipPress · 轻压影匣
 
-            Windows：`ClipPress-Setup-<version>-x64.exe`（向导安装，可自定义目录 + 桌面快捷方式，启动最快）或 `ClipPress-<version>-x64.zip`（免安装，解压后双击 `ClipPress.exe`；比旧便携版启动更快）。
+            Windows：`ClipPress-Setup-<version>-x64.exe`（向导安装，可自定义目录 + 桌面快捷方式，启动最快）或 `ClipPress-<version>-win.zip`（免安装，解压后双击 `ClipPress.exe`；比旧便携版启动更快）。
 
             macOS：`ClipPress-<version>-arm64.dmg`（Apple Silicon）/ `ClipPress-<version>-x64.dmg`（Intel）。
 

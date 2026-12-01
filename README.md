@@ -89,7 +89,7 @@ ClipPress 用一条本地流水线解决三件事：
 从 [Releases](../../releases) 下载：
 
 - `ClipPress-Setup-<版本>-x64.exe` — 向导安装：**可自定义安装目录**，自动创建桌面快捷方式与开始菜单项；
-- `ClipPress-<版本>-x64.zip` — 免安装版：解压到任意目录，双击 `ClipPress.exe` 即用（启动比旧的单文件便携版快，不需要每次自解压）。
+- `ClipPress-<版本>-win.zip` — 免安装版：解压到任意目录，双击 `ClipPress.exe` 即用（启动比旧的单文件便携版快，不需要每次自解压）。
 
 安装包已内置 ffmpeg / ffprobe，**无需另外安装 FFmpeg**。
 
@@ -178,7 +178,7 @@ npm run icons          # = node scripts/generate-icons.mjs
 # Windows（在 Windows 上执行）：NSIS 安装包 + 便携版
 npm run dist:win
 # → release/<version>/ClipPress-Setup-<version>-x64.exe
-# → release/<version>/ClipPress-<version>-x64.zip
+# → release/<version>/ClipPress-<version>-win.zip
 
 # macOS（在 macOS 上执行）：按架构分别出 dmg
 npm run dist:mac
@@ -232,7 +232,7 @@ Three presets:
 
 ### Install
 
-- **Windows 10/11 x64** — `ClipPress-Setup-<version>-x64.exe` (wizard, custom install dir + desktop shortcut) or `ClipPress-<version>-x64.zip` (portable: unzip and run `ClipPress.exe`).
+- **Windows 10/11 x64** — `ClipPress-Setup-<version>-x64.exe` (wizard, custom install dir + desktop shortcut) or `ClipPress-<version>-win.zip` (portable: unzip and run `ClipPress.exe`).
 - **macOS 13+** — `ClipPress-<version>-arm64.dmg` (Apple Silicon) or `ClipPress-<version>-x64.dmg` (Intel). The app is **unsigned / not notarized**: on first launch, right-click the app → **Open** → **Open** again, or run `xattr -cr /Applications/ClipPress.app` in Terminal.
 
 FFmpeg and ffprobe are bundled — no separate installation needed. The bundled FFmpeg is a **GPL build** (includes libx265); redistributing the installers therefore carries GPL obligations. ClipPress itself is MIT-licensed and invokes FFmpeg as a separate process.
