@@ -14,6 +14,7 @@ export const IPC = {
   stopCompress: 'compress:stop',
   sampleEstimate: 'estimate:sample',
   cancelEstimate: 'estimate:cancel',
+  estimateProgress: 'estimate:progress',
   compressProgress: 'compress:progress',
   compressFinished: 'compress:finished',
   scanRecovery: 'recovery:scan',

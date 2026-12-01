@@ -311,6 +311,9 @@
   }
   .clip-progress { height: 4px; border-radius: 999px; background: var(--bg-subtle); overflow: hidden; }
   .clip-progress-fill { height: 100%; background: var(--accent); transition: width .12s linear; }
+  /* 试压进度：比压制进度细一档、颜色淡一点，一眼区分「估算中」和「正在压」 */
+  .clip-progress.is-sample { height: 3px; }
+  .clip-progress.is-sample .clip-progress-fill { opacity: .55; transition: width .2s linear; }
 
   /* 窗口底部停靠执行栏 52px */
   .window-dock {

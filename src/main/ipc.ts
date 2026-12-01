@@ -179,6 +179,7 @@ async function probeToItem(filePath: string): Promise<CompressItem> {
     sampleEstMB: 0,
     sampleKey: '',
     sampleState: 'idle',
+    sampleProgress: 0,
     shootDate: null,
     shootDateSource: '',
     checked: true,
@@ -303,7 +304,13 @@ export function registerIpc(context: Context): void {
     const abort = new AbortController()
     sampleAbort = abort
     try {
-      return await sampleEstimate({ src: filePath, params: raw, tools: context.tools, signal: abort.signal })
+      return await sampleEstimate({
+        src: filePath,
+        params: raw,
+        tools: context.tools,
+        signal: abort.signal,
+        onProgress: (percent) => send(IPC.estimateProgress, { path: filePath, percent })
+      })
     } catch (err) {
       return { ok: false, mb: 0, error: (err as Error).message }
     } finally {
