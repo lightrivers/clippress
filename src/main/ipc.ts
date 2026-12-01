@@ -21,7 +21,12 @@ import type {
   ScanResult,
   SourceCandidate,
   StartCompressResult,
-  StartRecoveryResult
+  StartRecoveryResult,
+  TrimFinishedPayload,
+  TrimKeyframesResult,
+  TrimProgressEvent,
+  TrimStartPayload,
+  TrimStartResult
 } from '../shared/types'
 import { IPC } from '../shared/ipc'
 import type { ToolPaths } from '../core/tools'
@@ -38,6 +43,9 @@ import {
   strictSourceDate
 } from '../core/recovery'
 import { probeMedia } from '../core/probe'
+import { listKeyframes } from '../core/keyframes'
+import { buildTrimOutputPath, mainVideoStreamIndex, trimFile } from '../core/trim'
+import { modeADateRestore } from '../core/trim-date'
 import { directorySourceDate, formatShanghai } from '../core/dates'
 import {
   buildDestination,
@@ -66,6 +74,7 @@ let ctx: Context | null = null
 let compressAbort: AbortController | null = null
 let recoveryAbort: AbortController | null = null
 let sampleAbort: AbortController | null = null
+let trimAbort: AbortController | null = null
 
 function send(channel: string, payload: unknown): void {
   if (ctx && !ctx.win.isDestroyed()) ctx.win.webContents.send(channel, payload)
@@ -610,6 +619,158 @@ export function registerIpc(context: Context): void {
     return undefined
   })
 
+  // ---- 无损裁剪（一期只有引擎 + IPC，界面由后续交付物实现） ----
+
+  ipcMain.handle(IPC.trimKeyframes, async (_event, src: string): Promise<TrimKeyframesResult> => {
+    const filePath = String(src ?? '')
+    if (!filePath) return { src: '', duration: 0, keyframes: [], error: '没有指定文件' }
+    if (!context.ffmpeg.ready) {
+      return { src: filePath, duration: 0, keyframes: [], error: context.ffmpeg.message }
+    }
+    try {
+      const probe = await probeMedia(filePath, context.tools)
+      if (!probe.video) {
+        return { src: probe.path, duration: probe.duration, keyframes: [], error: '文件没有视频流' }
+      }
+      const keyframes = await listKeyframes(probe.path, context.tools, {
+        streamIndex: mainVideoStreamIndex(probe)
+      })
+      return {
+        src: probe.path,
+        duration: probe.duration,
+        keyframes: keyframes.map((kf) => kf.timeSec)
+      }
+    } catch (err) {
+      return { src: filePath, duration: 0, keyframes: [], error: (err as Error).message }
+    }
+  })
+
+  ipcMain.handle(IPC.startTrim, async (_event, payload: TrimStartPayload): Promise<TrimStartResult> => {
+    if (trimAbort) return { ok: false, error: '已有裁剪任务正在运行' }
+    if (compressAbort || recoveryAbort || sampleAbort) {
+      return { ok: false, error: '压片/恢复/试压任务正在运行，请等它结束后再裁剪' }
+    }
+    if (!context.ffmpeg.ready) return { ok: false, error: context.ffmpeg.message }
+    if (!payload || typeof payload !== 'object') {
+      return { ok: false, error: '裁剪参数不合法' }
+    }
+    const src = String(payload.src ?? '')
+    if (!src.trim()) return { ok: false, error: '没有指定要裁剪的文件' }
+    if (!Number.isFinite(payload.startSec) || !Number.isFinite(payload.endSec)) {
+      return { ok: false, error: '入点/出点必须是数字' }
+    }
+    if (payload.snap !== 'prev' && payload.snap !== 'next') {
+      return { ok: false, error: '吸附方向只能是 prev 或 next' }
+    }
+    if (!fs.existsSync(src)) return { ok: false, error: `文件不存在：${src}` }
+
+    // 命令数组在主进程构造：渲染进程只给数据，这里先把最终输出名定下来（重名顺延 _2/_3）
+    const reserved = new Set<string>()
+    let outPath: string
+    try {
+      outPath = buildTrimOutputPath({
+        src,
+        outDir: payload.outDir?.trim() ? payload.outDir : null,
+        reserved
+      })
+    } catch (err) {
+      return { ok: false, error: (err as Error).message }
+    }
+
+    const abort = new AbortController()
+    trimAbort = abort
+    const name = path.basename(src)
+    const restoreDate = payload.restoreDate === true
+    send(IPC.trimProgress, {
+      src,
+      name,
+      percent: 0,
+      phase: 'start'
+    } satisfies TrimProgressEvent)
+
+    void (async () => {
+      let result
+      try {
+        result = await trimFile({
+          src,
+          startSec: payload.startSec,
+          endSec: payload.endSec,
+          snap: payload.snap,
+          outDir: payload.outDir?.trim() ? payload.outDir : null,
+          dst: outPath,
+          reserved,
+          tools: context.tools,
+          signal: abort.signal,
+          restoreDate,
+          dateRestore: restoreDate
+            ? modeADateRestore({ tools: context.tools, fileTimes })
+            : null,
+          onProgress: (percent) =>
+            send(IPC.trimProgress, {
+              src,
+              name,
+              percent,
+              phase: 'progress'
+            } satisfies TrimProgressEvent)
+        })
+      } catch (err) {
+        result = {
+          ok: false,
+          src,
+          outPath,
+          error: (err as Error).message,
+          requestedStartSec: payload.startSec,
+          startSec: payload.startSec,
+          endSec: payload.endSec,
+          durationSec: 0,
+          snapped: false,
+          keyframeSec: null,
+          keyframeCount: 0,
+          beforeSize: 0,
+          afterSize: 0,
+          outputDurationSec: 0,
+          firstPtsSec: null,
+          elapsed: 0,
+          dateRestore: { attempted: false, ok: false, dateMs: null, error: '' },
+          command: []
+        }
+      }
+      if (trimAbort === abort) trimAbort = null
+      const phase = result.ok ? 'done' : abort.signal.aborted ? 'stopped' : 'error'
+      send(IPC.trimProgress, {
+        src,
+        name,
+        percent: result.ok ? 100 : 0,
+        phase,
+        ...(result.error ? { error: result.error } : {})
+      } satisfies TrimProgressEvent)
+      send(IPC.trimFinished, {
+        ok: result.ok,
+        stopped: phase === 'stopped',
+        error: result.error,
+        src,
+        name,
+        outPath: result.outPath || outPath,
+        beforeSize: result.beforeSize,
+        afterSize: result.afterSize,
+        requestedStartSec: result.requestedStartSec,
+        startSec: result.startSec,
+        endSec: result.endSec,
+        outputDurationSec: result.outputDurationSec,
+        firstPtsSec: result.firstPtsSec,
+        dateRestored: result.dateRestore.ok,
+        elapsed: result.elapsed
+      } satisfies TrimFinishedPayload)
+    })()
+
+    return { ok: true, outPath }
+  })
+
+  ipcMain.handle(IPC.stopTrim, async () => {
+    trimAbort?.abort()
+    return undefined
+  })
+
   ipcMain.handle(IPC.listSources, async (_event, dir: string, recursive: boolean): Promise<SourceCandidate[]> => {
     const files = iterVideoFiles(dir, recursive, RECOVER_EXTS)
     const tools = await context.tools()
@@ -654,6 +815,7 @@ export function abortAllJobs(): void {
   compressAbort?.abort()
   recoveryAbort?.abort()
   sampleAbort?.abort()
+  trimAbort?.abort()
 }
 
 /**
