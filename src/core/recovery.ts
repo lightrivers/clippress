@@ -150,7 +150,7 @@ export async function analyzeModeAFile(options: {
       item.needsRemux = false
       item.action = 'invalid'
       item.checked = false
-      item.status = '❌ 找不到拍摄日期，请切到「双栏配对」或手动指定'
+      item.status = '❌ 找不到拍摄日期，请切到「从原片恢复」或手动指定'
       item.warning = item.status
       item.detail = '这个成品既没有内部拍摄日期，文件名也没有可识别的时间戳，安全起见默认不勾选。'
       item.layers = layersFor(probe, null, item.fsCreation, item.fsModified)

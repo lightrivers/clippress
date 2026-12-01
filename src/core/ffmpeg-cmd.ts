@@ -112,7 +112,7 @@ function requireGpuVendor(tools: ToolPaths, codec: GpuCodec): 'nvidia' | 'amd' {
   if (!tools.gpuVendor) {
     throw new Error(
       `未检测到可用的显卡编码器，无法使用 ${gpuCodecLabel(codec)} 显卡编码；` +
-        '请在「微调参数」里改用 CPU 编码'
+        '请在「高级参数」里改用 CPU 编码'
     )
   }
   return tools.gpuVendor

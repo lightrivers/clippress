@@ -5,34 +5,39 @@ export interface HelpEntry {
   shortcut?: string
 }
 
+export interface PopoverPoint {
+  label: string
+  text: string
+}
+
 export interface PopoverEntry {
   title: string
-  points: string[]
+  points: Array<string | PopoverPoint>
 }
 
 export const HELP: Record<string, HelpEntry> = {
   dropzone: {
-    title: '随时随地拖放导入',
-    body: '直接把 SD 卡视频、文件夹或 Mac 修剪后的视频拖进窗口即可。程序会自动过滤无用的 .LRF 手机缓存文件，且绝不修改源文件。',
+    title: '拖放导入',
+    body: '把视频、整个文件夹或剪辑软件导出的成品直接拖进窗口即可。程序会自动忽略相机附带的 .LRF 缓存，且绝不修改源文件。',
     shortcut: '快捷键：Ctrl/⌘ + O'
   },
   preset_daily: {
     title: '预设 1：日常记录 · 高压缩',
-    body: '针对 Action 5 Pro 35Mbps 原片与 Mac 空格裁剪片。实测体积缩小约 62%（235MB → 88MB），VMAF 88+ 肉眼几乎看不出画质区别。',
-    tip: '开启了「防止二次压缩」，会自动跳过 Mimo 导出的低码率 H.264 视频。'
+    body: '适合日常随手拍的原片和剪辑工具导出的片段。实测体积缩小约 62%，肉眼几乎看不出画质区别。',
+    tip: '开启「防止二次压缩」后，会自动跳过手机剪辑导出的低码率 H.264 视频。'
   },
   preset_archive: {
     title: '预设 2：风景原片 · 无损整理',
-    body: '零重编码，专门剥离大疆自带的 720p 封面附图和 djmd/dbgi 冗余数据流，写入 hvc1 与 faststart 让群晖手机端秒开秒拖。',
-    tip: '适合你打算原画质留底、不压制直接入库 NAS 的风景片。'
+    body: '零重编码，专门剥离相机附带的封面附图和冗余数据流，写入 hvc1 与 faststart，让手机和 NAS 相册秒开秒拖。',
+    tip: '适合你打算原画质留底、不压制直接入库 NAS 的视频。'
   },
   preset_wechat: {
     title: '预设 3：微信/朋友圈 · 轻量分享',
-    body: '转成通用 H.264 8bit，画面缩到上限 1080p（原帧率不变），峰值码率控制在 5Mbps，55 秒片子约 34MB，另存一份放 NAS 分享子目录里随手转发朋友圈。',
-    tip: '如果片子太长想压进 25MB 微信直传限制，打开「微调参数」把帧率切为「减半」（50→25fps）。'
+    body: '转成通用 H.264 8bit，画面缩到上限 1080p（原帧率不变），峰值码率控制在 5Mbps，55 秒片子约 34MB，另存一份轻量分享版随手转发。',
+    tip: '如果片子太长想压进 25MB 微信直传限制，打开「高级参数」把帧率切为「减半」（50→25fps）。'
   },
   inspector_toggle: {
-    title: '高级参数调校抽屉',
+    title: '高级参数',
     body: '平时无需展开，三档预设已经过实机基准校验。需要微调视频质量、帧率、分辨率、音频或输出位置时再展开。改完参数后，每条视频的预估体积会在后台重新试压计算。',
     shortcut: '快捷键：I'
   },
@@ -43,16 +48,16 @@ export const HELP: Record<string, HelpEntry> = {
   },
   open_output: {
     title: '完成后打开输出文件夹',
-    body: '批量任务全部完成后自动弹出文件管理器定位到输出目录，方便你直接把整理好的视频拖进群晖 NAS 或发给朋友。'
+    body: '批量任务全部完成后自动弹出文件管理器定位到输出目录，方便你直接把整理好的视频拖进 NAS 或发给朋友。'
   },
   anti_reencode: {
     title: '防止二次压缩',
-    body: '如果队列里混入了 Mimo 导出片或低于 20Mbps 的 H.264 成品，系统会自动标黄并取消勾选，避免「压完画质糊了体积反而变大」。',
+    body: '如果队列里混入了手机剪辑导出的低码率 H.264 成品，系统会自动标黄并取消勾选，避免「压完画质糊了体积反而变大」。',
     tip: '如果你确信要压成微信分享版，切换到预设 3 或手动打勾即可。'
   },
   preserve_meta: {
     title: '三层拍摄日期全保留',
-    body: '压制时同步写入标准 UTC creation_time、苹果/群晖识别的 +08:00 时区标签，以及 Windows/Mac 系统文件创建时间与修改时间。'
+    body: '压制时同步写入标准 UTC creation_time、相册识别的 +08:00 时区标签，以及 Windows / macOS 系统文件创建时间与修改时间。'
   },
   encoder: {
     title: '编码器选择',
@@ -60,7 +65,7 @@ export const HELP: Record<string, HelpEntry> = {
   },
   gpu_encoder: {
     title: '显卡编码（AMD AMF / NVIDIA NVENC）',
-    body: '由显卡芯片完成 H.265 / H.264 编码：本机 AMD 实测比 CPU 快约 9 倍，同画质下体积基本持平（2026-12-01 实测，同画质体积 0.997 倍）。H.264 显卡编码只有 8bit；H.265 显卡编码可以出 10bit（界面上的色深仍照常可选）。微信档的显卡 H.264 与 CPU 互有胜负，特别在意画质时切回 CPU 更稳。'
+    body: '由显卡芯片完成 H.265 / H.264 编码：本机实测比 CPU 快约 9 倍，同画质下体积基本持平（2026-12-01 实测，同画质体积 0.997 倍）。H.264 显卡编码只有 8bit；H.265 显卡编码可以出 10bit（界面上的色深仍照常可选）。微信档的显卡 H.264 与 CPU 互有胜负，特别在意画质时切回 CPU 更稳。'
   },
   accel_switch: {
     title: 'CPU / 显卡 切换',
@@ -72,7 +77,7 @@ export const HELP: Record<string, HelpEntry> = {
   },
   gpu_status: {
     title: '显卡编码状态',
-    body: '正在检测显卡编码能力。检测通过 3 帧极小测试编码完成，不会改动任何视频文件。'
+    body: '正在自动检测显卡编码能力（支持 AMD / NVIDIA，无需手动选）。检测通过 3 帧极小测试编码完成，不会改动任何视频文件。'
   },
   bit_depth: {
     title: '色深 10bit vs 8bit',
@@ -80,7 +85,7 @@ export const HELP: Record<string, HelpEntry> = {
   },
   crf: {
     title: '视频质量（15~36）',
-    body: '数字越小越清晰、文件越大；数字越大越省空间、画面越糊。Action 5 Pro 日常记录推荐 28（省约 62%）；风景轻压推荐 25~26；不建议超过 30。切到显卡编码后仍是同一个数字，程序内部会换算成显卡编码器的质量参数，所以两边含义接近但不完全等值。'
+    body: '数字越小越清晰、文件越大；数字越大越省空间、画面越糊。日常记录推荐 28（省约 62%）；风景轻压推荐 25~26；不建议超过 30。切到显卡编码后仍是同一个数字，程序内部会换算成显卡编码器的质量参数，所以两边含义接近但不完全等值。'
   },
   maxrate: {
     title: '峰值码率上限',
@@ -92,15 +97,15 @@ export const HELP: Record<string, HelpEntry> = {
   },
   speed: {
     title: '编码速度 preset',
-    body: 'medium 是画质与耗时最佳甜点。5900X 跑 1080p50 约 40~80fps；选 slow 耗时翻倍但仅省约 3% 体积。'
+    body: 'medium 是画质与耗时最佳甜点。1080p50 在主流桌面 CPU 上约 40~80fps；选 slow 耗时翻倍但仅省约 3% 体积。'
   },
   mode_a: {
     title: '自动恢复',
-    body: '适合 Mac 空格键修剪、Shutter Encoder 剪辑后仅系统日期变成当天的文件。优先读视频内部时间；内部时间正常时 0.01 秒直接同步系统时间，读不到时再用文件名里的日期。'
+    body: '适合用系统自带工具或第三方剪辑工具修剪后、只有系统日期变成当天的成品。优先读视频内部时间；内部时间正常时直接同步系统时间，读不到时再用文件名里的日期。'
   },
   mode_b: {
-    title: '双栏配对（Mimo）',
-    body: '适合 Mimo 跨天导出后内部日期和文件名都不可用的情况。左边放 SD 卡原片（只读），右边放成品，按同名 / 去掉 _D 前缀 / 日期序号自动配对。'
+    title: '从原片恢复',
+    body: '用原片里的拍摄时间补回成品。左边放原片（只读），右边放成品：先找文件名完全相同的原片；找不到时忽略原片名末尾的 _D（或 -D）再按前缀配对；还找不到就按文件名里的日期和序号尝试。同一原片对上多个成品会标黄并默认跳过。'
   },
   prefer_filename: {
     title: '文件名里的日期优先',
@@ -119,7 +124,7 @@ export const HELP: Record<string, HelpEntry> = {
     body: '针对完全重命名的成品或一对多冲突，点击即可从左侧只读原片池里人工指派对应原片，提取最准确的拍摄时间。'
   },
   start_compress: {
-    title: '开始批量处理',
+    title: '开始压制',
     body: '调用 ffmpeg 在后台逐条处理并写入临时文件校验，绝不覆盖原视频。完成后自动同步系统文件创建时间与修改时间。',
     shortcut: '快捷键：Ctrl/⌘ + Enter'
   },
@@ -140,7 +145,7 @@ export const HELP: Record<string, HelpEntry> = {
   },
   trim_restore_date: {
     title: '恢复拍摄日期',
-    body: '默认勾选：裁完之后按成品自带的内部日期或文件名，把视频时间、苹果时区标签、系统文件时间这三层拍摄日期补齐，导进群晖 Photos 或 Mac 相册时间线不会乱。',
+    body: '默认勾选：裁完之后按成品自带的内部日期或文件名，把视频时间、相册时区标签、系统文件时间这三层拍摄日期补齐，导进手机相册或 NAS 相册时间线不会乱。',
     tip: '原片本来就没有日期时这一步会自动跳过，不影响裁剪成品。'
   },
   trim_outdir: {
@@ -159,11 +164,39 @@ export const POPOVERS: Record<string, PopoverEntry> = {
   param_notes: {
     title: '这五个参数，一句话看懂',
     points: [
-      '10bit：H.265 直接保留 10bit，天空、晚霞和夜景的渐变不容易出现色阶断层，体积几乎不变。',
-      '25fps / 减半：50fps 想瘦身就选「减半」，每两帧留一帧正好均匀；不要从 50fps 选 30fps，会不均匀抽帧。',
-      '防止二次压缩：Mimo 导出的低码率 H.264 成品再压一次会糊，程序会自动标黄并默认不勾选。',
-      '三层日期：视频内部时间、苹果/群晖时区标签、系统文件时间三层一起写，导进相册时间线才不会乱。',
-      '无损整理：不重新编码，只剥离封面附图和冗余数据流，并让手机端可以快速拖动进度条。'
+      {
+        label: '10bit',
+        text: 'H.265 直接保留 10bit，天空、晚霞和夜景的渐变不容易出现色阶断层，体积几乎不变。'
+      },
+      {
+        label: '25fps / 减半',
+        text: '50fps 想瘦身就选「减半」，每两帧留一帧正好均匀；不要从 50fps 选 30fps，会不均匀抽帧。'
+      },
+      {
+        label: '防止二次压缩',
+        text: '手机剪辑导出的低码率 H.264 成品再压一次会糊，程序会自动标黄并默认不勾选。'
+      },
+      {
+        label: '三层日期',
+        text: '视频内部时间、相册时区标签、系统文件时间三层一起写，导进相册时间线才不会乱。'
+      },
+      {
+        label: '无损整理',
+        text: '不重新编码，只剥离封面附图和冗余数据流，并让手机端可以快速拖动进度条。'
+      }
+    ]
+  },
+  recovery_modes: {
+    title: '两种恢复方式怎么选',
+    points: [
+      {
+        label: '自动恢复',
+        text: '只看成品自己：优先读视频内部拍摄时间，读不到再用文件名里的日期。适合剪辑后系统日期变成今天的成品。'
+      },
+      {
+        label: '从原片恢复',
+        text: '用原片补成品：左边选原片（只读），右边选成品，按同名 → 去 _D 前缀 → 日期+序号配对。适合成品内部日期和文件名都不可用的导出片。'
+      }
     ]
   },
   why_10bit: {
@@ -171,7 +204,7 @@ export const POPOVERS: Record<string, PopoverEntry> = {
     points: [
       '实测 54.8 秒日落原片：x265 10bit CRF 28 产片 88.30 MB，8bit 产片 88.16 MB，体积几乎完全一样。',
       '8bit 在天空渐变、灯牌光晕或后期轻微拉色时容易出现一道道「色阶断层」，10bit 丝滑过渡且几乎不慢。',
-      '群晖 DS923+ 手机端 Synology Photos 原生硬解 HEVC Main 10 (hvc1)，播放无压力。'
+      '主流 NAS 与手机相册普遍能硬解 HEVC Main 10 (hvc1)，播放无压力。'
     ]
   },
   why_half_fps: {
@@ -185,24 +218,24 @@ export const POPOVERS: Record<string, PopoverEntry> = {
   what_is_3layer_time: {
     title: '什么是拍摄日期「三层全对齐」？',
     points: [
-      '第 1 层 · 容器 UTC 头 (creation_time)：标准 MP4/MOV 内部时间戳，Shutter Encoder / 剪辑软件主要看它。',
-      '第 2 层 · 苹果/群晖时区标签 (com.apple.quicktime.creationdate)：带 +08:00 时区，群晖 Photos 和 Mac 相册靠它排时间线。',
-      '第 3 层 · 文件系统时间 (Windows 创建/修改日期)：资源管理器与 Finder 排序、按日期拷贝靠它。'
+      '第 1 层 · 容器 UTC 头 (creation_time)：标准 MP4/MOV 内部时间戳，剪辑软件主要看它。',
+      '第 2 层 · 相册时区标签 (com.apple.quicktime.creationdate)：带 +08:00 时区，手机相册和 NAS 相册靠它排时间线。',
+      '第 3 层 · 文件系统时间：资源管理器 / 文件管理器排序、按日期拷贝靠它。'
     ]
   },
   why_anti_reencode: {
     title: '为什么要防止二次压缩？',
     points: [
-      'Action 5 Pro 刚导出时码率高达 35 Mbps，压缩空间巨大（可省 62%）。',
-      '但 DJI Mimo 剪完导出的视频已经是 ~11 Mbps 的 H.264 成品。如果再套用高压缩预设重编一次，画质会明显发糊，体积却省不了多少。',
-      '开启保护后，工具会自动把这类成品标黄并默认不勾选，除非你主动切到「微信 5M 分享」或手动打勾。'
+      '运动相机刚导出的原片码率往往很高，压缩空间巨大（可省 62%）。',
+      '但手机剪辑 App 导出的成品可能只有 ~11 Mbps 的 H.264。如果再套用高压缩预设重编一次，画质会明显发糊，体积却省不了多少。',
+      '开启保护后，工具会自动把这类成品标黄并默认不勾选，除非你主动切到「微信轻量」或手动打勾。'
     ]
   },
   what_is_faststart: {
     title: '无损整理到底整理了什么？',
     points: [
-      'Action 5 Pro 原片里藏着 1 条 720p MJPEG 封面附图流和 3 条大疆陀螺仪/调试 data 流（djmd/dbgi/tmcd）。',
-      '「风景原片 · 无损整理」用 -c copy 0 重编码剥离这几条冗余流（省约 4MB），打上 hvc1 标签让 Apple 生态原生识别，再把索引 moov atom 移到文件头（faststart），NAS 远程拖动进度条秒开。'
+      '运动相机原片里常藏着 1 条低分辨率封面附图流和几条陀螺仪 / 调试 data 流。',
+      '「风景原片 · 无损整理」用 -c copy 0 重编码剥离这几条冗余流（省约 4MB），打上 hvc1 标签让常见相册原生识别，再把索引 moov atom 移到文件头（faststart），远程拖动进度条秒开。'
     ]
   }
 }
@@ -210,34 +243,34 @@ export const POPOVERS: Record<string, PopoverEntry> = {
 export const GUIDE_CARDS = [
   {
     badge: '场景 1 · 日常省心',
-    title: 'Mac 空格键裁剪后批量瘦身',
+    title: '系统自带工具裁剪后批量瘦身',
     steps: [
-      '用 Mac Finder 空格键删废片、掐头去尾（优先选「替换原件」）',
-      '把剪好的 35Mbps 原片拖入「批量压制」',
+      '用系统自带的播放器或剪辑工具删废片、掐头去尾（优先保留原件）',
+      '把剪好的原片拖入「批量压制」',
       '选「预设 1：日常记录 · 高压缩」，点开始压制即可省 62% 空间且保住拍摄日期'
     ]
   },
   {
     badge: '场景 2 · 风景留底',
-    title: '高画质不重编码入库群晖 + 随手发微信',
+    title: '高画质不重编码入库 NAS + 随手分享',
     steps: [
       '想原画质留底：把风景片拖进来选「预设 2：风景原片 · 无损整理」，秒级清洗并加 faststart',
-      '想发朋友圈：同一批片子再选一次「预设 3：微信轻量分享」，另存一份 5M 小片放分享目录'
+      '想分享：同一批片子再选一次「预设 3：微信轻量分享」，另存一份 5M 小片'
     ]
   },
   {
-    badge: '场景 3 · 旅途剪辑',
-    title: 'DJI Mimo 导出片：直接存 NAS，别二压！',
+    badge: '场景 3 · 手机剪辑',
+    title: '手机剪辑导出的成品：直接存 NAS，别二压！',
     steps: [
-      'Mimo 导出片已经是 8bit H.264 成品，拖进工具会被自动标黄防止误压',
-      '如果跨天导出丢失了拍摄日期：先保留 SD 卡原片，切到「拍摄日期恢复 → 双栏配对（Mimo）」救回日期'
+      '手机剪辑导出的成品通常已是 8bit H.264，拖进工具会被自动标黄防止误压',
+      '如果跨天导出丢失了拍摄日期：先保留相机原片，切到「拍摄日期恢复 → 从原片恢复」救回日期'
     ]
   },
   {
     badge: '场景 4 · 后期补救',
-    title: 'Shutter Encoder 剪完系统日期变今天？',
+    title: '第三方剪辑工具剪完系统日期变今天？',
     steps: [
-      'Shutter Encoder 保留了视频内部拍摄时间，只是 Windows/Mac 文件日期变成当天',
+      '很多剪辑工具保留了视频内部拍摄时间，只是文件系统日期变成当天',
       '切到「拍摄日期恢复 → 自动恢复」，扫描后工具会直接同步系统时间，不用重新编码'
     ]
   }
@@ -314,7 +347,17 @@ export function initHelpEngine(): { hideTip: () => void; hidePopover: () => void
       return
     }
     activePopKey = key
-    const listHtml = data.points.map((pt) => `<li>${escapeHtml(pt)}</li>`).join('')
+    const listHtml = data.points
+      .map((point) => {
+        if (typeof point === 'string') {
+          return `<li class="rk-pop-item"><span class="rk-pop-text">${escapeHtml(point)}</span></li>`
+        }
+        return (
+          `<li class="rk-pop-item"><strong class="rk-pop-term">${escapeHtml(point.label)}</strong>` +
+          `<span class="rk-pop-text">${escapeHtml(point.text)}</span></li>`
+        )
+      })
+      .join('')
     popEl.innerHTML =
       `<div class="rk-pop-head"><span>${escapeHtml(data.title)}</span>` +
       '<button type="button" class="rk-pop-close" aria-label="关闭">×</button></div>' +
