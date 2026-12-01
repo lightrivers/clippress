@@ -697,6 +697,7 @@ async function runSampler(): Promise<void> {
       samplingKey = key
       item.sampleState = 'running'
       item.sampleKey = key
+      item.sampleProgress = 0
       renderCards()
       let res: SampleEstimateResponse
       try {
@@ -704,6 +705,7 @@ async function runSampler(): Promise<void> {
       } catch (err) {
         res = { ok: false, mb: 0, error: (err as Error).message }
       }
+      item.sampleProgress = 0
       if (item.sampleKey !== key || paramKey() !== key) {
         item.sampleState = 'idle'
         item.sampleKey = ''
@@ -764,10 +766,13 @@ function renderCards(): void {
                 item.statusText
               )}</div>`
             : ''
+        const sampling = item.sampleState === 'running' && item.sampleKey === paramKey()
         const progress =
           item.progress > 0
             ? `<div class="clip-progress"><div class="clip-progress-fill" style="width:${item.progress}%"></div></div>`
-            : ''
+            : sampling
+              ? `<div class="clip-progress is-sample"><div class="clip-progress-fill" style="width:${item.sampleProgress}%"></div></div>`
+              : ''
         const delta =
           item.afterSize > 0
             ? `${sizeMB(item.size).toFixed(1)}M → <strong>${sizeMB(item.afterSize).toFixed(1)}M</strong>`
@@ -776,14 +781,16 @@ function renderCards(): void {
         const saveTag =
           item.progress >= 100
             ? `完成 · 省 ${saving}%`
-            : item.sampleState === 'running' && item.sampleKey === paramKey()
-              ? `试压估算中 · 粗估省 ${saving}%`
+            : sampling
+              ? `试压 ${Math.round(item.sampleProgress)}% · 粗估省 ${saving}%`
               : rough
                 ? `粗估省 ${saving}%`
                 : `${item.checked ? '省约' : '预计省'} ${saving}%`
         const saveTip = item.afterSize > 0
           ? '实际成品体积'
-          : rough
+          : sampling
+            ? '正在按当前参数抽样试压（3 段 × 3 秒），完成后体积估算更准'
+            : rough
             ? calibration !== 1
               ? '粗估：按同批已试压条目校正的公式值；后台试压完成后会更新'
               : '公式粗估：按源码率和参数推算，不含画面内容的影响；后台试压完成后会更新'
@@ -1680,8 +1687,33 @@ function bindStaticEvents(): void {
   })
 }
 
+/**
+ * 试压进度：只改对应卡片的那一条细进度条和角标，不重绘整张列表
+ * （列表重绘会打断勾选动画，也在 3 段并行时刷得太频繁）。
+ */
+function updateSampleProgress(item: CompressItem): void {
+  const card = $.cardList.querySelector(`[data-card="${item.id}"]`)
+  if (!card) return
+  const fill = card.querySelector('.clip-progress.is-sample .clip-progress-fill') as HTMLElement | null
+  if (fill) fill.style.width = `${item.sampleProgress}%`
+  const tag = card.querySelector('.save-tag')
+  if (tag) {
+    const current = tag.textContent ?? ''
+    tag.textContent = current.replace(/试压[^·]*·/, `试压 ${Math.round(item.sampleProgress)}% ·`)
+  }
+}
+
 function bindIpcEvents(): void {
   api.onGpuDetected((gpu) => applyGpuInfo(gpu, true))
+
+  api.onEstimateProgress((event) => {
+    const item = state.queue.find((entry) => entry.path === event.path)
+    if (!item || item.sampleState !== 'running') return
+    // 进度只增不减，避免并行段之间来回跳
+    if (event.percent <= item.sampleProgress) return
+    item.sampleProgress = Math.min(99.5, event.percent)
+    updateSampleProgress(item)
+  })
 
   api.onCompressProgress((event) => {
     const item = state.queue.find((entry) => entry.id === event.itemId)
