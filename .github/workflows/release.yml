@@ -80,7 +80,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: clippress-win-x64
-          path: release/**/*.exe
+          path: |
+            release/**/*.exe
+            release/**/*.zip
           if-no-files-found: error
           retention-days: 14
 
@@ -189,9 +191,10 @@ jobs:
       - name: Create / update GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          # 收集所有 exe / dmg；glob 支持 release/ 下的版本子目录
+          # 收集所有 exe / zip / dmg；glob 支持 release/ 下的版本子目录
           files: |
             release/**/*.exe
+            release/**/*.zip
             release/**/*.dmg
           # body 会被 prepend 到自动生成的 release notes 前面
           generate_release_notes: true
@@ -199,7 +202,7 @@ jobs:
           body: |
             ## ClipPress · 轻压影匣
 
-            Windows：`ClipPress-Setup-<version>-x64.exe`（向导安装，可自定义目录 + 桌面快捷方式）或 `ClipPress-Portable-<version>-x64.exe`（免安装）。
+            Windows：`ClipPress-Setup-<version>-x64.exe`（向导安装，可自定义目录 + 桌面快捷方式，启动最快）或 `ClipPress-<version>-x64.zip`（免安装，解压后双击 `ClipPress.exe`；比旧便携版启动更快）。
 
             macOS：`ClipPress-<version>-arm64.dmg`（Apple Silicon）/ `ClipPress-<version>-x64.dmg`（Intel）。
 

@@ -45,10 +45,12 @@ buildDependenciesFromSource: false
 # ---------------- Windows ----------------
 win:
   icon: build/icon.ico
+  # 只出安装包和 zip（免安装、解压即用）。
+  # 不再出 portable：便携版每次启动要把 ~160MB 解压到临时目录，是启动慢的最大来源。
   target:
     - target: nsis
       arch: [x64]
-    - target: portable
+    - target: zip
       arch: [x64]
 
 nsis:
@@ -63,8 +65,8 @@ nsis:
   uninstallDisplayName: ClipPress ${version}
   deleteAppDataOnUninstall: false
 
-portable:
-  artifactName: ClipPress-Portable-${version}-x64.exe
+zip:
+  artifactName: ClipPress-${version}-x64.zip
 
 # ---------------- macOS ----------------
 mac:
