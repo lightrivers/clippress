@@ -272,7 +272,7 @@ function renderGpuStatus(): void {
     title: `显卡编码 · ${gpuVendorLabel(gpu.vendor)}`,
     body: `已检测到 ${gpuEncoderList(gpu.vendor)}：H.265 ${hevcText}，H.264 ${
       gpu.h264 ? '可用' : '不可用'
-    }。显卡编码比 CPU 快好几倍，同画质下体积稍大。`
+    }。显卡编码比 CPU 快约 9 倍，同画质下体积基本持平。`
   })
 }
 
@@ -289,7 +289,7 @@ function updateAccelControls(): void {
   $.accelGpu.title = locked
     ? '正在处理，等这一批结束再切换编码方式'
     : available
-      ? '显卡编码：快好几倍，同画质下体积稍大'
+      ? '显卡编码：快约 9 倍，同画质下体积基本持平'
       : state.gpu
         ? '未检测到可用的显卡编码器，只能使用 CPU'
         : '正在检测显卡…'

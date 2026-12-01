@@ -17,14 +17,16 @@ import {
 } from '../src/core/presets'
 import { estimateOutputMB, formatParamSummary } from '../src/shared/ui-data'
 import {
+  GPU_H264_SIZE_RATIO,
   GPU_PRESET_OVERRIDES,
-  GPU_SIZE_RATIO,
+  GPU_SIZE_RATIO_TABLE,
   gpuEncoderList,
   gpuEncoderName,
   gpuParamsForPreset,
   gpuPresetOverride,
   gpuPresetSummary,
-  gpuVideoArgs
+  gpuVideoArgs,
+  hevcAmfSizeRatio
 } from '../src/shared/gpu-profiles'
 import type { CaptureResult } from '../src/core/runner'
 import type { CompressParams } from '../src/shared/types'
@@ -176,7 +178,7 @@ describe('显卡编码器检测', () => {
 })
 
 describe('gpuVideoArgs', () => {
-  it('AMD HEVC 10bit 不限速：cqp + qp_i(crf-2)/qp_p(crf) + hvc1', () => {
+  it('AMD HEVC 10bit 不限速：cqp + QP=CRF+7（I 帧再 -2）+ hvc1', () => {
     expect(
       gpuVideoArgs({
         vendor: 'amd',
@@ -190,10 +192,10 @@ describe('gpuVideoArgs', () => {
       '-c:v', 'hevc_amf',
       '-pix_fmt', 'p010le',
       '-profile:v', 'main10',
-      '-quality', 'balanced',
+      '-quality', 'quality',
       '-rc', 'cqp',
-      '-qp_i', '28',
-      '-qp_p', '30',
+      '-qp_i', '35',
+      '-qp_p', '37',
       '-tag:v', 'hvc1'
     ])
   })
@@ -209,9 +211,9 @@ describe('gpuVideoArgs', () => {
     })
     expect(args[args.indexOf('-pix_fmt') + 1]).toBe('yuv420p')
     expect(args).not.toContain('-profile:v')
-    expect(args[args.indexOf('-quality') + 1]).toBe('quality')
-    expect(args[args.indexOf('-qp_i') + 1]).toBe('24')
-    expect(args[args.indexOf('-qp_p') + 1]).toBe('26')
+    expect(args[args.indexOf('-quality') + 1]).toBe('high_quality')
+    expect(args[args.indexOf('-qp_i') + 1]).toBe('31')
+    expect(args[args.indexOf('-qp_p') + 1]).toBe('33')
     expect(args[args.indexOf('-tag:v') + 1]).toBe('hvc1')
   })
 
@@ -229,7 +231,7 @@ describe('gpuVideoArgs', () => {
     expect(args[args.indexOf('-maxrate') + 1]).toBe('4.5M')
     expect(args[args.indexOf('-bufsize') + 1]).toBe('9M')
     expect(args).not.toContain('-qp_i')
-    expect(args[args.indexOf('-quality') + 1]).toBe('speed')
+    expect(args[args.indexOf('-quality') + 1]).toBe('balanced')
   })
 
   it('AMD H.264 限速同样是 vbr_peak + 目标码率（qvbr 不遵守 maxrate）', () => {
@@ -276,13 +278,15 @@ describe('gpuVideoArgs', () => {
     expect(args[args.indexOf('-c:v') + 1]).toBe('hevc_nvenc')
     expect(args[args.indexOf('-pix_fmt') + 1]).toBe('p010le')
     expect(args[args.indexOf('-profile:v') + 1]).toBe('main10')
-    expect(args[args.indexOf('-preset') + 1]).toBe('p5')
+    expect(args[args.indexOf('-preset') + 1]).toBe('p6')
     expect(args[args.indexOf('-tune') + 1]).toBe('hq')
     expect(args[args.indexOf('-rc') + 1]).toBe('vbr')
-    expect(args[args.indexOf('-cq') + 1]).toBe('28')
+    expect(args[args.indexOf('-cq') + 1]).toBe('33')
     expect(args[args.indexOf('-b:v') + 1]).toBe('0')
     expect(args[args.indexOf('-spatial-aq') + 1]).toBe('1')
-    expect(args[args.indexOf('-temporal-aq') + 1]).toBe('1')
+    expect(args[args.indexOf('-aq-strength') + 1]).toBe('8')
+    expect(args[args.indexOf('-rc-lookahead') + 1]).toBe('32')
+    expect(args[args.indexOf('-multipass') + 1]).toBe('qres')
     expect(args[args.indexOf('-tag:v') + 1]).toBe('hvc1')
   })
 
@@ -295,7 +299,7 @@ describe('gpuVideoArgs', () => {
       speed: 'veryfast',
       maxrateMbps: 5
     })
-    expect(args[args.indexOf('-preset') + 1]).toBe('p2')
+    expect(args[args.indexOf('-preset') + 1]).toBe('p1')
     expect(args[args.indexOf('-maxrate') + 1]).toBe('5M')
     expect(args[args.indexOf('-bufsize') + 1]).toBe('10M')
     expect(args[args.indexOf('-rc') + 1]).toBe('vbr')
@@ -338,7 +342,7 @@ describe('gpuVideoArgs', () => {
           }).indexOf('-quality') + 1
         ]
     )
-    expect(amd).toEqual(['speed', 'speed', 'balanced', 'quality'])
+    expect(amd).toEqual(['speed', 'balanced', 'quality', 'high_quality'])
     const nv = (['veryfast', 'fast', 'medium', 'slow'] as const).map((speed) => {
       const args = gpuVideoArgs({
         vendor: 'nvidia',
@@ -350,7 +354,7 @@ describe('gpuVideoArgs', () => {
       })
       return args[args.indexOf('-preset') + 1]
     })
-    expect(nv).toEqual(['p2', 'p3', 'p5', 'p7'])
+    expect(nv).toEqual(['p1', 'p3', 'p6', 'p7'])
   })
 })
 
@@ -402,13 +406,20 @@ describe('显卡预设与体积倍率', () => {
     expect(gpuPresetSummary('amd', normalizeParams({ encoder: 'copy' }))).toContain('与显卡无关')
   })
 
-  it('编码器名、编码器清单与体积倍率', () => {
+  it('编码器名、编码器清单与体积倍率表', () => {
     expect(gpuEncoderName('amd', 'hevc')).toBe('hevc_amf')
     expect(gpuEncoderName('nvidia', 'h264')).toBe('h264_nvenc')
     expect(gpuEncoderList('amd')).toContain('hevc_amf')
     expect(gpuEncoderList('nvidia')).toContain('h264_nvenc')
-    expect(GPU_SIZE_RATIO.hevc).toBe(1.35)
-    expect(GPU_SIZE_RATIO.h264).toBe(1.15)
+    // 实测表（2026-12-01）：CRF28 → 0.988，CRF26 → 0.929，中间线性插值
+    expect(hevcAmfSizeRatio(28)).toBeCloseTo(0.988, 3)
+    expect(hevcAmfSizeRatio(26)).toBeCloseTo(0.929, 3)
+    expect(hevcAmfSizeRatio(27)).toBeCloseTo((0.929 + 0.988) / 2, 3)
+    // 表外做线性外推并有上下限
+    expect(hevcAmfSizeRatio(15)).toBeGreaterThanOrEqual(0.75)
+    expect(hevcAmfSizeRatio(40)).toBeLessThanOrEqual(1.2)
+    expect(GPU_H264_SIZE_RATIO).toBeCloseTo(1.057, 3)
+    expect(GPU_SIZE_RATIO_TABLE[0]).toEqual([22, 0.847])
   })
 })
 
@@ -443,10 +454,10 @@ describe('参数规范化、预估与摘要覆盖显卡编码', () => {
     }
     const cpuHevc = estimateOutputMB(item, normalizeParams({ encoder: 'libx265', crf: 30 }))
     const gpuHevc = estimateOutputMB(item, normalizeParams({ encoder: 'gpu_hevc', crf: 30 }))
-    expect(gpuHevc / cpuHevc).toBeCloseTo(GPU_SIZE_RATIO.hevc, 1)
+    expect(gpuHevc / cpuHevc).toBeCloseTo(hevcAmfSizeRatio(30), 1)
     const cpuH264 = estimateOutputMB(item, normalizeParams({ encoder: 'libx264', crf: 23 }))
     const gpuH264 = estimateOutputMB(item, normalizeParams({ encoder: 'gpu_h264', crf: 23 }))
-    expect(gpuH264 / cpuH264).toBeCloseTo(GPU_SIZE_RATIO.h264, 1)
+    expect(gpuH264 / cpuH264).toBeCloseTo(GPU_H264_SIZE_RATIO, 1)
   })
 
   it('formatParamSummary 显示「显卡 H.265 · AMD」', () => {

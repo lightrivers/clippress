@@ -11,8 +11,10 @@ import type {
  * 显卡编码参数集中在这一处：界面（渲染进程）与命令构建（主进程）共用，
  * 所以只能依赖 shared/types，不能引用 node 模块。
  *
- * 本文件里所有具体数值都是占位，等 gpu-bench_2026-12-01 的 AMD 实测结果回来后再统一校准：
- * 需要校准的项有 GPU_PRESET_OVERRIDES 里的 encoder / crf / speed / 限速，以及 GPU_SIZE_RATIO。
+ * 参数依据：2026-12-01《GPU 压制对比实测》（outputs\视频素材管理\GPU压制对比实测_2026-12-01.md，
+ * 本机 AMD RX 9070 XT / RDNA4；NVIDIA 未实测，按报告推导值）。
+ * 核心结论：CRF 仍表示「等同 x265 CRF 的画质」，内部换算 AMF QP = CRF + 7、NVENC CQ = CRF + 5；
+ * 同画质下 AMF 体积与 x265 基本持平（倍率见 GPU_SIZE_RATIO_TABLE），速度约 9 倍。
  */
 
 export type GpuCodec = 'hevc' | 'h264'
@@ -51,19 +53,21 @@ export function gpuCodecProductName(vendor: GpuVendor): string {
 }
 
 /** 速度档映射：界面仍用 veryfast/fast/medium/slow 四档。 */
-// 占位：待 gpu-bench_2026-12-01 实测校准（AMD 的 speed/balanced/quality 边界）。
+// AMD 实测（报告 5.4 节）：speed 1.0x / balanced 1.0x / quality 1.5x / high_quality 3.6x，
+// 同 QP 下 balanced 为基准，quality 多 0.6~1.7 分、high_quality 多 1.2~2.4 分。
+// 所以 fast 给 balanced（默认最优性价比），veryfast 才降到 speed。
 const AMD_QUALITY: Record<Speed, string> = {
   veryfast: 'speed',
-  fast: 'speed',
-  medium: 'balanced',
-  slow: 'quality'
+  fast: 'balanced',
+  medium: 'quality',
+  slow: 'high_quality'
 }
 
-// 占位：待 gpu-bench_2026-12-01 实测校准（NVENC p2/p3/p5/p7 的实际速度/质量曲线）。
+// NVENC p1 最快 → p7 最慢最好。报告（未实测）推荐日常档 p6 + multipass qres，故 medium → p6。
 const NVENC_PRESET: Record<Speed, string> = {
-  veryfast: 'p2',
+  veryfast: 'p1',
   fast: 'p3',
-  medium: 'p5',
+  medium: 'p6',
   slow: 'p7'
 }
 
@@ -80,6 +84,20 @@ export interface GpuVideoArgsOptions {
 
 function clampQp(value: number): number {
   return Math.max(0, Math.min(51, Math.round(value)))
+}
+
+/**
+ * x265 CRF → AMF QP（P 帧）。实测中位表：CRF22→29、24→31、26→33、28→35、30→37、32→39，
+ * 即 QP ≈ CRF + 7；I 帧比 P 帧小 2。别直接拿 CRF 当 QP 用，体积会差约 4 倍。
+ */
+export function amfQpFromCrf(crf: number): { i: number; p: number } {
+  const p = clampQp(crf + 7)
+  return { i: clampQp(p - 2), p }
+}
+
+/** x265 CRF → NVENC CQ：社区 VMAF 对齐得出的偏移约 +5（未在本机实测）。 */
+export function nvencCqFromCrf(crf: number): number {
+  return clampQp(crf + 5)
 }
 
 function mbpsText(mbps: number): string {
@@ -108,12 +126,11 @@ export function gpuVideoArgs(options: GpuVideoArgsOptions): string[] {
 
   if (vendor === 'amd') {
     args.push('-quality', AMD_QUALITY[speed])
-    // AMD 增强选项预留位：实测后可在这里补 -vbaq 1 / -preencode 1 等。
+    // AMD 增强选项：2026-12-01 实测结论是不要加 vbaq（CQP 下被驱动静默禁用）、
+    // 不要用 preanalysis / usage=high_quality（error 4），qvbr 在该驱动上 HEVC 10bit Init 直接失败（error 10）。
     if (maxrate != null) {
-      // 占位：待 gpu-bench_2026-12-01 实测校准。
-      // 本机实测：AMF 的 qvbr / vbr_peak 只给 maxrate 时并不会真正限速
-      // （同一 5 秒片段仍出 ~20Mbps），必须同时给 -b:v 目标码率才落回 5Mbps 左右；
-      // qvbr 在该驱动上还会 Init 报错（error 10），所以限速统一走 vbr_peak + -b:v。
+      // 本机实测：AMF 的 vbr_peak 只给 maxrate 时并不会真正限速（同一 5 秒片段仍出 ~20Mbps），
+      // 必须同时给 -b:v 目标码率才落回 5Mbps 左右（微信档实测体积为 x264 的 1.057x）。
       args.push(
         '-rc',
         'vbr_peak',
@@ -125,14 +142,17 @@ export function gpuVideoArgs(options: GpuVideoArgsOptions): string[] {
         `${mbpsText(maxrate * 2)}M`
       )
     } else {
-      // 占位：待 gpu-bench_2026-12-01 实测校准。
-      args.push('-rc', 'cqp', '-qp_i', String(clampQp(crf - 2)), '-qp_p', String(clampQp(crf)))
+      const qp = amfQpFromCrf(crf)
+      args.push('-rc', 'cqp', '-qp_i', String(qp.i), '-qp_p', String(qp.p))
     }
   } else {
-    // 占位：待 gpu-bench_2026-12-01 实测校准（preset / cq / AQ 组合）。
+    // 按实测报告 7.2 节的 NVENC 推导参数；本机没有 N 卡，未实测。
+    // 有意不加 -bf 3 -b_ref_mode middle：那需要 Turing 及以上，老卡会直接报错，
+    // 拿到 N 卡实测后再按代际开启。
     args.push('-preset', NVENC_PRESET[speed], '-tune', 'hq')
-    args.push('-rc', 'vbr', '-cq', String(Math.round(crf)), '-b:v', '0')
-    args.push('-spatial-aq', '1', '-temporal-aq', '1')
+    args.push('-rc', 'vbr', '-cq', String(nvencCqFromCrf(crf)), '-b:v', '0')
+    args.push('-spatial-aq', '1', '-aq-strength', '8', '-rc-lookahead', '32')
+    if (maxrate == null) args.push('-multipass', speed === 'slow' ? 'fullres' : 'qres')
     if (maxrate != null) {
       args.push(
         '-maxrate',
@@ -148,17 +168,47 @@ export function gpuVideoArgs(options: GpuVideoArgsOptions): string[] {
 }
 
 /**
- * 同质量下显卡成品体积相对 x265/x264 的倍率，给公式粗估用。
- * 占位：待 gpu-bench_2026-12-01 实测校准（当前按经验值，实测后再按厂商细分）。
+ * 同画质（同 VMAF）下 AMF 成品体积 ÷ x265 成品体积的倍率，按 x265 CRF 查表插值。
+ * 数据来自 2026-12-01 实测报告 6.2 节（AMD；NVIDIA 未实测，预期比 AMF 再小 0~5%，暂按同表）。
+ * 注意这是「同画质」倍率，不是「同 QP」倍率。
  */
-export const GPU_SIZE_RATIO: Record<GpuCodec, number> = {
-  hevc: 1.35,
-  h264: 1.15
+export const GPU_SIZE_RATIO_TABLE: ReadonlyArray<readonly [number, number]> = [
+  [22, 0.847],
+  [24, 0.895],
+  [26, 0.929],
+  [28, 0.988],
+  [30, 1.047],
+  [32, 1.077]
+]
+
+/** H.264 微信档实测 1.057x（x264 CRF23 + 5M 对照），不做 CRF 映射（报告 4.1 节：差 8 档无统一解）。 */
+export const GPU_H264_SIZE_RATIO = 1.057
+
+export function hevcAmfSizeRatio(crf: number): number {
+  const table = GPU_SIZE_RATIO_TABLE
+  const v = Number.isFinite(crf) ? crf : 28
+  const first = table[0]
+  const last = table[table.length - 1]
+  if (v <= first[0]) {
+    const slope = (table[1][1] - first[1]) / (table[1][0] - first[0])
+    return Math.max(0.75, first[1] + slope * (v - first[0]))
+  }
+  for (let i = 1; i < table.length; i++) {
+    if (v <= table[i][0]) {
+      const [x0, y0] = table[i - 1]
+      const [x1, y1] = table[i]
+      return y0 + ((y1 - y0) * (v - x0)) / (x1 - x0)
+    }
+  }
+  const prev = table[table.length - 2]
+  const slope = (last[1] - prev[1]) / (last[0] - prev[0])
+  return Math.min(1.2, last[1] + slope * (v - last[0]))
 }
 
-export function gpuSizeRatioForEncoder(encoder: Encoder): number {
+export function gpuSizeRatioForEncoder(encoder: Encoder, crf: number): number {
   const codec = gpuCodecOfEncoder(encoder)
-  return codec ? GPU_SIZE_RATIO[codec] : 1
+  if (!codec) return 1
+  return codec === 'h264' ? GPU_H264_SIZE_RATIO : hevcAmfSizeRatio(crf)
 }
 
 export interface GpuPresetOverride {
@@ -169,25 +219,28 @@ export interface GpuPresetOverride {
   maxrate_enabled: boolean
   maxrate_mbps: number
   audio?: AudioMode
-  /** 预设卡片角标（可配置的占位文案） */
+  /** 预设卡片角标文案（显卡模式专用） */
   badge: string
   etaTag?: string
 }
 
 /**
  * 显卡模式下的预设推荐值。archive 是 copy，不受影响，所以不在这里配置。
- * 占位：待 gpu-bench_2026-12-01 实测校准（AMD 的 crf / 限速会按实测调整）。
+ * CRF 沿用 CPU 档的画质目标（日常 28 / 微信 24），内部换算成 QP / CQ；
+ * 日常档默认 balanced（fast），体积与 x265 持平、速度约 9 倍。
+ * 微信档的 GPU 版 h264 与 x264 互有胜负（报告第 0 节），保留为可选并在说明里提示。
+ * 不做显卡高画质档（用户 2026-12-01 决定）。
  */
 export const GPU_PRESET_OVERRIDES: Record<GpuVendor, Record<string, GpuPresetOverride>> = {
   nvidia: {
     daily: {
       encoder: 'gpu_hevc',
-      crf: 30,
+      crf: 28,
       bit_depth: '10bit',
       speed: 'medium',
       maxrate_enabled: false,
       maxrate_mbps: 5,
-      badge: '省约 45%'
+      badge: '省约 62%'
     },
     wechat: {
       encoder: 'gpu_h264',
@@ -197,18 +250,18 @@ export const GPU_PRESET_OVERRIDES: Record<GpuVendor, Record<string, GpuPresetOve
       maxrate_enabled: true,
       maxrate_mbps: 5,
       audio: 'aac128',
-      badge: '省约 80%'
+      badge: '省约 85%'
     }
   },
   amd: {
     daily: {
       encoder: 'gpu_hevc',
-      crf: 30,
+      crf: 28,
       bit_depth: '10bit',
-      speed: 'medium',
+      speed: 'fast',
       maxrate_enabled: false,
       maxrate_mbps: 5,
-      badge: '省约 45%'
+      badge: '省约 62%'
     },
     wechat: {
       encoder: 'gpu_h264',
@@ -218,7 +271,7 @@ export const GPU_PRESET_OVERRIDES: Record<GpuVendor, Record<string, GpuPresetOve
       maxrate_enabled: true,
       maxrate_mbps: 5,
       audio: 'aac128',
-      badge: '省约 80%'
+      badge: '省约 85%'
     }
   }
 }

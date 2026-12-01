@@ -192,8 +192,8 @@ export function estimateOutputMB(item: EstimateSource, params: CompressParams): 
   } else {
     ratio = (item.isH264 ? 0.86 : 0.52) * Math.pow(0.895, params.crf - 25)
   }
-  // 同质量下显卡成品比 CPU 编码略大，按编码器倍率放大粗估
-  const gpuRatio = gpuSizeRatioForEncoder(params.encoder)
+  // 同画质下显卡成品与 CPU 的倍率（AMD 实测表，按 CRF 插值；NVIDIA 暂按同表）
+  const gpuRatio = gpuSizeRatioForEncoder(params.encoder, params.crf)
   if (gpuRatio !== 1) ratio *= gpuRatio
   ratio *= SPEED_FACTOR[params.speed] ?? 1
   const outF = outputFps(item.fps, params.fps)
