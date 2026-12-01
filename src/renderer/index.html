@@ -27,7 +27,7 @@
       </div>
 
       <div class="pill-nav" role="tablist">
-        <button type="button" class="is-active" data-tab="compress" role="tab">批量压制与分享</button>
+        <button type="button" class="is-active" data-tab="compress" role="tab">批量压制</button>
         <button type="button" data-tab="recovery" role="tab">拍摄日期恢复</button>
         <button type="button" data-tab="trim" role="tab">无损裁剪</button>
       </div>
@@ -243,13 +243,8 @@
       <div class="view-panel" id="panel-trim">
         <div class="capsule-bar">
           <div class="capsule-left">
-            <span class="capsule-tag">无损裁剪</span>
-            <span class="tip-term" id="b-trim-cap-tip" data-tip="trim_snap" style="font-size: 11.5px; flex-shrink: 0">切点吸附到关键帧<i class="tip-i">i</i></span>
-            <span class="tip-term" data-tip="trim_noloss" style="font-size: 11.5px; flex-shrink: 0">不重新编码<i class="tip-i">i</i></span>
-            <span id="b-trim-capsule" class="capsule-summary mono">选中左侧一条视频开始</span>
-          </div>
-          <div class="capsule-right">
-            <button type="button" class="help-q" data-popover="trim_why_keyframe" title="为什么切点要吸到关键帧？">?</button>
+            <span class="capsule-tag tip-term trim-cap-tip" data-tip="trim_snap">无损裁剪<i class="tip-i">i</i></span>
+            <span id="b-trim-capsule" class="capsule-summary">选中左侧一条视频开始</span>
           </div>
         </div>
 
@@ -275,7 +270,7 @@
                 </svg>
               </div>
               <h3>把要剪的片子拖进来</h3>
-              <p>一次只剪一条：点卡片载入播放器，设好入点 / 出点就能无损裁剪。原片始终只读。</p>
+              <p>一次只剪一条：点卡片载入播放器，设好起点 / 终点就能无损裁剪。原片始终只读。</p>
             </div>
             <div class="card-queue is-hidden" id="b-trim-list"></div>
           </aside>
@@ -291,56 +286,61 @@
             </div>
 
             <div class="trim-timeline">
-              <div class="trim-track" id="b-trim-track" role="slider" aria-label="播放进度与入点出点" tabindex="0" aria-valuemin="0" aria-valuemax="0" aria-valuenow="0">
-                <div class="trim-track-range" id="b-trim-range"></div>
-                <div class="trim-track-played" id="b-trim-played"></div>
-                <div class="trim-kf-layer" id="b-trim-kf-layer"></div>
-                <div class="trim-mark is-in" id="b-trim-mark-in"><span>入</span></div>
-                <div class="trim-mark is-out" id="b-trim-mark-out"><span>出</span></div>
-                <div class="trim-head" id="b-trim-head"></div>
+              <div class="trim-track" id="b-trim-track" role="slider" aria-label="播放进度与保留段" tabindex="0" aria-valuemin="0" aria-valuemax="0" aria-valuenow="0">
+                <div class="trim-track-inner">
+                  <div class="trim-cut is-left" id="b-trim-cut-left">
+                    <span class="trim-zone-icon" aria-hidden="true">
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><line x1="20" y1="4" x2="8.12" y2="15.88"/><line x1="14.47" y1="14.48" x2="20" y2="20"/><line x1="8.12" y1="8.12" x2="12" y2="12"/></svg>
+                    </span>
+                  </div>
+                  <div class="trim-keep" id="b-trim-range">
+                    <span class="trim-zone-icon" aria-hidden="true">
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
+                    </span>
+                  </div>
+                  <div class="trim-cut is-right" id="b-trim-cut-right">
+                    <span class="trim-zone-icon" aria-hidden="true">
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><line x1="20" y1="4" x2="8.12" y2="15.88"/><line x1="14.47" y1="14.48" x2="20" y2="20"/><line x1="8.12" y1="8.12" x2="12" y2="12"/></svg>
+                    </span>
+                  </div>
+                  <div class="trim-kf-layer" id="b-trim-kf-layer"></div>
+                  <div class="trim-head" id="b-trim-head"></div>
+                </div>
+                <div class="trim-handle is-in" id="b-trim-mark-in" title="拖动设置起点"><span class="trim-handle-grip"></span></div>
+                <div class="trim-handle is-out" id="b-trim-mark-out" title="拖动设置终点"><span class="trim-handle-grip"></span></div>
               </div>
-              <div class="trim-timeline-fs mono">
-                <span id="b-trim-t0">00:00.0</span>
-                <span id="b-trim-kf-count">关键帧 —</span>
-                <span id="b-trim-t1">00:00.0</span>
+              <div class="trim-time-row" id="b-trim-time-row">
+                <span class="trim-time is-in mono" id="b-trim-time-in">00:00.0</span>
+                <span class="trim-time is-out mono" id="b-trim-time-out">00:00.0</span>
               </div>
             </div>
 
             <div class="trim-controls">
               <button type="button" class="btn-soft" id="b-trim-play">▶ 播放</button>
-              <button type="button" class="btn-soft btn-accent-soft" id="b-trim-in" data-tip="trim_set_in_out">设入点 I</button>
-              <button type="button" class="btn-soft btn-accent-soft" id="b-trim-out" data-tip="trim_set_in_out">设出点 O</button>
+              <button type="button" class="btn-soft btn-accent-soft" id="b-trim-in" data-tip="trim_set_in_out">设起点 I</button>
+              <button type="button" class="btn-soft btn-accent-soft" id="b-trim-out" data-tip="trim_set_in_out">设终点 O</button>
               <button type="button" class="btn-soft" id="b-trim-kf-prev" data-tip="trim_nudge">⇤ 上一关键帧</button>
               <button type="button" class="btn-soft" id="b-trim-kf-next" data-tip="trim_nudge">下一关键帧 ⇥</button>
-              <div class="trim-nudge">
-                <button type="button" class="btn-soft" id="b-trim-minus" data-tip="trim_nudge">−0.1s</button>
-                <button type="button" class="btn-soft" id="b-trim-plus" data-tip="trim_nudge">+0.1s</button>
-              </div>
-              <div class="trim-snap-seg" id="b-trim-snap" role="group" aria-label="吸附方向">
-                <button type="button" class="is-active" data-snap="prev" title="向前贴：多留一点画面">向前</button>
-                <button type="button" data-snap="next" title="向后贴：丢掉入点前的画面">向后</button>
-              </div>
             </div>
 
             <div class="trim-readouts">
               <div class="trim-readout"><span>当前位置</span><strong class="mono" id="b-trim-now">00:00.0</strong></div>
-              <div class="trim-readout"><span>入点</span><strong class="mono" id="b-trim-in-v">00:00.0</strong></div>
-              <div class="trim-readout"><span>出点</span><strong class="mono" id="b-trim-out-v">00:00.0</strong></div>
-              <div class="trim-readout is-accent"><span>裁剪后时长</span><strong class="mono" id="b-trim-dur-v">00:00.0</strong></div>
-              <div class="trim-readout is-accent is-hidden" id="b-trim-snap-row"><span>实际入点（已吸附）</span><strong class="mono" id="b-trim-snap-v">00:00.0</strong></div>
+              <div class="trim-readout is-primary"><span>保留时长</span><strong class="mono" id="b-trim-slice-v">00:00.0</strong></div>
+              <div class="trim-readout"><span>裁掉</span><strong class="mono" id="b-trim-cut-v">0.0 秒</strong></div>
             </div>
 
-            <div class="trim-outbar">
+            <div class="trim-meta-row">
+              <span class="trim-format" id="b-trim-format">输出原画质 · 不重新编码</span>
               <label class="inline-chk">
                 <input type="checkbox" id="b-trim-restore" checked />
                 <span class="tip-term" data-tip="trim_restore_date">恢复拍摄日期<i class="tip-i">i</i></span>
               </label>
-              <div class="trim-outdir">
-                <span class="tip-term" data-tip="trim_outdir">输出目录<i class="tip-i">i</i></span>
-                <input type="text" class="w-ctl mono" id="b-trim-outdir" readonly placeholder="默认原片同级 _裁剪" />
-                <button type="button" class="btn-soft" id="b-trim-outdir-browse">浏览…</button>
-                <button type="button" class="btn-soft" id="b-trim-outdir-reset">默认 _裁剪</button>
-              </div>
+            </div>
+
+            <div class="trim-outbar">
+              <span class="trim-outdir-label tip-term" data-tip="trim_outdir">输出到<i class="tip-i">i</i></span>
+              <input type="text" class="w-ctl mono" id="b-trim-outdir" placeholder="留空使用 _裁剪" aria-label="输出目录，留空使用原片同级的 _裁剪 文件夹" />
+              <button type="button" class="btn-soft" id="b-trim-outdir-browse">浏览…</button>
             </div>
 
             <div class="trim-hint" id="b-trim-hint" title=""></div>
@@ -473,7 +473,7 @@
           </label>
           <label class="inline-chk">
             <input type="checkbox" id="bw-anti" />
-            <span class="tip-term" data-tip="anti_reencode">跳过可能压糊的成品<i class="tip-i">i</i></span>
+            <span class="tip-term" data-tip="anti_reencode">防止二次压缩<i class="tip-i">i</i></span>
           </label>
         </div>
       </div>

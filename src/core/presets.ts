@@ -11,30 +11,29 @@ import type { MediaProbe } from './probe'
 
 export const FALLBACK_HOST_SUBDIR = '_output'
 export const FALLBACK_SUFFIX = '_REC'
+/** presets.json 结构版本；v2 起微信预设改为「上限 1080p + 原帧率」。 */
+export const PRESET_FILE_VERSION = 2
 
 export const STORY_META: Record<
   string,
-  Pick<Preset, 'shortName' | 'badge' | 'etaTag' | 'summary' | 'scene'>
+  Pick<Preset, 'shortName' | 'badge' | 'summary' | 'scene'>
 > = {
   daily: {
     shortName: '日常瘦身',
     badge: '省约 62%',
-    etaTag: '画质无感损失',
-    summary: 'x265 10bit · CRF 28 · 原帧率 · 音频直通',
+    summary: 'x265 10bit · CRF 28 · 原帧率 · 保留原声',
     scene: 'Action 5 Pro / Mac 裁剪后的日常片批量瘦身'
   },
   archive: {
     shortName: '风景无损',
     badge: '0 画质损失',
-    etaTag: '0.3 秒/条',
     summary: '无损直通 · 剥离 720p 附图与废流 · hvc1 + faststart',
     scene: '高画质风景片入库群晖前快速清洗，手机端秒开秒拖'
   },
   wechat: {
-    shortName: '微信分享',
+    shortName: '微信轻量',
     badge: '省约 85%',
-    etaTag: '随手转发',
-    summary: 'x264 8bit · 限速 5Mbps · AAC 128k',
+    summary: 'x264 8bit · 上限 1080p · 限速 5Mbps · AAC 128k',
     scene: '另存一份极轻分享版放 NAS，随时转发朋友圈不卡顿'
   }
 }
@@ -75,7 +74,7 @@ const WECHAT_PARAMS: CompressParams = {
   maxrate_mbps: 5,
   speed: 'medium',
   fps: 'source',
-  resolution: 'source',
+  resolution: '1080p',
   audio: 'aac128',
   preserve_metadata: true,
   anti_reencode: false
@@ -182,6 +181,8 @@ export function loadPresetsFromFile(
         | Preset[]
       const list = Array.isArray(data) ? data : data.presets
       if (!Array.isArray(list) || list.length === 0) throw new Error('presets 不是非空列表')
+      const version = Array.isArray(data) ? 0 : Number(data.version) || 0
+      let migrated = false
       const known = new Map(DEFAULT_PRESETS.map((p) => [p.id, p]))
       const cleaned: Preset[] = []
       const seen = new Set<string>()
@@ -193,6 +194,11 @@ export function loadPresetsFromFile(
         const fallback = known.get(id) ?? DEFAULT_PRESETS[Math.min(idx, 2)]
         const name = String((entry as Preset).name || fallback.name)
         const params = normalizeParams(((entry as Preset).params ?? fallback.params) as CompressParams)
+        // v1 的微信预设是原分辨率；v2 起固定上限 1080p（原帧率）。只迁移一次。
+        if (version < PRESET_FILE_VERSION && id === 'wechat' && params.resolution === 'source') {
+          params.resolution = '1080p'
+          migrated = true
+        }
         const gpuParamsRaw = (entry as Preset).gpu_params
         const gpu_params = gpuParamsRaw ? normalizeParams(gpuParamsRaw) : undefined
         cleaned.push({
@@ -212,7 +218,7 @@ export function loadPresetsFromFile(
       for (const spec of DEFAULT_PRESETS) {
         if (!seen.has(spec.id)) cleaned.push(JSON.parse(JSON.stringify(spec)) as Preset)
       }
-      if (cleaned.length) return { presets: cleaned, repaired: false }
+      if (cleaned.length) return { presets: cleaned, repaired: migrated }
     } catch {
       try {
         const backup = `${filePath}.bad.${new Date()
@@ -229,7 +235,7 @@ export function loadPresetsFromFile(
 }
 
 export function savePresetsToFile(filePath: string, presets: Preset[]): void {
-  const payload: PresetFile = { version: 1, presets }
+  const payload: PresetFile = { version: PRESET_FILE_VERSION, presets }
   fs.mkdirSync(path.dirname(filePath), { recursive: true })
   const tmp = `${filePath}.tmp`
   fs.writeFileSync(tmp, `${JSON.stringify(payload, null, 2)}\n`, 'utf-8')

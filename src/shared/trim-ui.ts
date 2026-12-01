@@ -141,6 +141,88 @@ export function snapKeyframe(
   return best
 }
 
+/**
+ * 离 seconds 最近的关键帧（不限方向）。
+ * 距离一样近时按 `prefer` 取舍：起点偏好更早的一帧（多留画面），终点偏好更晚的一帧（少裁一点）。
+ */
+export function nearestKeyframe(
+  keyframes: readonly number[],
+  seconds: number,
+  prefer: 'early' | 'late' = 'early'
+): number | null {
+  if (!Number.isFinite(seconds)) return null
+  let best: number | null = null
+  let bestDistance = Number.POSITIVE_INFINITY
+  for (const time of keyframes) {
+    if (!Number.isFinite(time)) continue
+    const distance = Math.abs(time - seconds)
+    const closer = distance < bestDistance - 1e-9
+    const tied = Math.abs(distance - bestDistance) <= 1e-9
+    if (
+      closer ||
+      (tied && best != null && (prefer === 'early' ? time < best : time > best))
+    ) {
+      best = time
+      bestDistance = distance
+    }
+  }
+  return best
+}
+
+/**
+ * 起点吸附：拖到哪儿都对齐到最近关键帧；越界时退到终点之前最后一个关键帧。
+ * 关键帧还没读到时原样返回，让拖动仍然跟手（开始按钮本来就会被关键帧门禁拦住）。
+ */
+export function snapTrimStart(
+  keyframes: readonly number[],
+  seconds: number,
+  outSec: number,
+  durationSec: number
+): number {
+  const raw = clampSeconds(seconds, durationSec)
+  const keyframe = nearestKeyframe(keyframes, raw, 'early')
+  let next = keyframe == null ? raw : Math.max(0, keyframe)
+  if (outSec > 0 && next >= outSec) {
+    const before = snapKeyframe(keyframes, outSec, 'prev')
+    next = before == null ? 0 : Math.max(0, Math.min(before, outSec))
+    if (next >= outSec) next = Math.max(0, outSec - TRIM_STEP_SEC)
+  }
+  return clampSeconds(Number(next.toFixed(3)), durationSec)
+}
+
+/**
+ * 终点吸附：对齐到最近关键帧；拖到片尾时保留片尾本身（否则整段裁剪会丢掉最后一小段）。
+ */
+export function snapTrimEnd(
+  keyframes: readonly number[],
+  seconds: number,
+  inSec: number,
+  durationSec: number
+): number {
+  const raw = clampSeconds(seconds, durationSec)
+  const keyframe = nearestKeyframe(keyframes, raw, 'late')
+  let next: number
+  if (keyframe == null) {
+    next = raw
+  } else if (durationSec > 0) {
+    const toEnd = Math.abs(durationSec - raw)
+    const toKeyframe = Math.abs(keyframe - raw)
+    next = toEnd <= toKeyframe ? durationSec : keyframe
+  } else {
+    next = keyframe
+  }
+  if (durationSec > 0 && next > durationSec) {
+    const before = snapKeyframe(keyframes, durationSec, 'prev')
+    next = before == null ? durationSec : before
+  }
+  if (next <= inSec) {
+    const after = snapKeyframe(keyframes, inSec, 'next')
+    next = after == null ? inSec + TRIM_STEP_SEC : after
+    if (next <= inSec) next = inSec + TRIM_STEP_SEC
+  }
+  return clampSeconds(Number(next.toFixed(3)), durationSec)
+}
+
 export interface TrimPreviewInput {
   /** 用户设的入点（秒） */
   startSec: number

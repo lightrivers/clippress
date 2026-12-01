@@ -9,11 +9,14 @@ import {
   joinPath,
   keyframeErrorText,
   keyframeJumpTolerance,
+  nearestKeyframe,
   nudgeSeconds,
   previewTrim,
   resolveTrimOutDir,
   snapKeyframe,
   snapLabel,
+  snapTrimEnd,
+  snapTrimStart,
   stepToKeyframe,
   TRIM_OUT_SUBDIR,
   TRIM_STEP_SEC,
@@ -143,6 +146,34 @@ describe('微调与关键帧跳转', () => {
     expect(snapKeyframe(KFS, 2.002, 'next')).toBe(2.002)
     expect(snapKeyframe(KFS, -1, 'prev')).toBeNull()
     expect(snapKeyframe(KFS, 100, 'next')).toBeNull()
+  })
+})
+
+describe('拖动手柄：起点 / 终点都吸到最近关键帧', () => {
+  it('nearestKeyframe 不限方向；等距时起点取更早、终点取更晚', () => {
+    expect(nearestKeyframe(KFS, 2.5)).toBe(2.002)
+    expect(nearestKeyframe(KFS, 2.5025, 'early')).toBe(2.002)
+    expect(nearestKeyframe(KFS, 2.5025, 'late')).toBe(3.003)
+    expect(nearestKeyframe([], 3)).toBeNull()
+    expect(nearestKeyframe([0, Number.NaN, 2], 1.2)).toBe(2)
+  })
+
+  it('起点：最近关键帧在前后都可以；越界时退到终点前最后一个关键帧', () => {
+    expect(snapTrimStart(KFS, 2.4, 8, 20)).toBe(2.002)
+    expect(snapTrimStart(KFS, 2.6, 8, 20)).toBe(3.003)
+    expect(snapTrimStart([], 4.4, 8, 20)).toBe(4.4)
+    expect(snapTrimStart(KFS, 8.5, 8.2, 20)).toBe(8.008)
+    // 起点不能越过终点；没有更早的关键帧时退到文件头
+    expect(snapTrimStart([], 9, 8, 20)).toBe(0)
+  })
+
+  it('终点：吸最近关键帧；拖到片尾保留片尾，避免丢掉最后一个 GOP', () => {
+    expect(snapTrimEnd(KFS, 8.4, 2, 20)).toBe(8.008)
+    expect(snapTrimEnd(KFS, 8.6, 2, 20)).toBe(9.009)
+    expect(snapTrimEnd(KFS, 20, 2, 20)).toBe(20)
+    expect(snapTrimEnd([], 20, 2, 20)).toBe(20)
+    // 终点必须晚于起点
+    expect(snapTrimEnd([0, 1, 2, 3], 1.1, 1.5, 3)).toBe(2)
   })
 })
 
