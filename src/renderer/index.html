@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta
     http-equiv="Content-Security-Policy"
-    content="default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self' ws://127.0.0.1:* ws://localhost:*"
+    content="default-src 'self'; img-src 'self' data:; media-src 'self' file: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self' ws://127.0.0.1:* ws://localhost:*"
   />
   <title>ClipPress · 轻压影匣</title>
   <link rel="stylesheet" href="./styles/atelier.css" />
@@ -29,6 +29,7 @@
       <div class="pill-nav" role="tablist">
         <button type="button" class="is-active" data-tab="compress" role="tab">批量压制与分享</button>
         <button type="button" data-tab="recovery" role="tab">拍摄日期恢复</button>
+        <button type="button" data-tab="trim" role="tab">无损裁剪</button>
       </div>
 
       <div class="top-right">
@@ -196,6 +197,125 @@
           <div class="card-queue" id="b-b-list"></div>
         </div>
       </div>
+
+      <!-- Tab 3 · 无损裁剪 -->
+      <div class="view-panel" id="panel-trim">
+        <div class="capsule-bar">
+          <div class="capsule-left">
+            <span class="capsule-tag">无损裁剪</span>
+            <span class="tip-term" id="b-trim-cap-tip" data-tip="trim_snap" style="font-size: 11.5px; flex-shrink: 0">切点吸附到关键帧<i class="tip-i">i</i></span>
+            <span class="tip-term" data-tip="trim_noloss" style="font-size: 11.5px; flex-shrink: 0">不重新编码<i class="tip-i">i</i></span>
+            <span id="b-trim-capsule" class="capsule-summary mono">选中左侧一条视频开始</span>
+          </div>
+          <div class="capsule-right">
+            <button type="button" class="help-q" data-popover="trim_why_keyframe" title="为什么切点要吸到关键帧？">?</button>
+            <span class="tip-term" data-tip="trim_noloss" style="font-size: 11px; flex-shrink: 0">原片零覆盖<i class="tip-i">i</i></span>
+          </div>
+        </div>
+
+        <div class="trim-layout">
+          <!-- 左：复用压制队列卡片，单选一条 -->
+          <aside class="atelier-zone trim-queue" id="b-trim-drop">
+            <div class="zone-toolbar">
+              <div class="zone-left">
+                <button type="button" class="btn-soft" id="b-trim-add-files">+ 选择视频</button>
+                <button type="button" class="btn-soft" id="b-trim-add-folder">+ 文件夹</button>
+              </div>
+              <button type="button" class="btn-soft btn-danger-soft" id="b-trim-clear">清空</button>
+            </div>
+            <span id="b-trim-count" class="count-note">单选一条 · 点卡片即载入播放器</span>
+            <div class="warm-empty is-visible" id="b-trim-empty">
+              <div class="warm-empty-illus">
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                  <circle cx="6" cy="6" r="3" />
+                  <circle cx="6" cy="18" r="3" />
+                  <line x1="20" y1="4" x2="8.12" y2="15.88" />
+                  <line x1="14.47" y1="14.48" x2="20" y2="20" />
+                  <line x1="8.12" y1="8.12" x2="12" y2="12" />
+                </svg>
+              </div>
+              <h3>把要剪的片子拖进来</h3>
+              <p>一次只剪一条：点卡片载入播放器，设好入点 / 出点就能无损裁剪。原片始终只读。</p>
+            </div>
+            <div class="card-queue is-hidden" id="b-trim-list"></div>
+          </aside>
+
+          <!-- 右：播放器 + 时间轴 + 设点 -->
+          <section class="atelier-zone trim-stage">
+            <div class="trim-player" id="b-trim-player">
+              <video id="b-trim-video" preload="metadata" playsinline></video>
+              <div class="trim-player-empty" id="b-trim-player-empty">
+                <span>选中左侧一条视频，画面会出现在这里</span>
+              </div>
+              <span class="trim-player-tag mono" id="b-trim-player-tag">—</span>
+            </div>
+
+            <div class="trim-timeline">
+              <div class="trim-track" id="b-trim-track" role="slider" aria-label="播放进度与入点出点" tabindex="0" aria-valuemin="0" aria-valuemax="0" aria-valuenow="0">
+                <div class="trim-track-range" id="b-trim-range"></div>
+                <div class="trim-track-played" id="b-trim-played"></div>
+                <div class="trim-kf-layer" id="b-trim-kf-layer"></div>
+                <div class="trim-mark is-in" id="b-trim-mark-in"><span>入</span></div>
+                <div class="trim-mark is-out" id="b-trim-mark-out"><span>出</span></div>
+                <div class="trim-head" id="b-trim-head"></div>
+              </div>
+              <div class="trim-timeline-fs mono">
+                <span id="b-trim-t0">00:00.0</span>
+                <span id="b-trim-kf-count">关键帧 —</span>
+                <span id="b-trim-t1">00:00.0</span>
+              </div>
+            </div>
+
+            <div class="trim-controls">
+              <button type="button" class="btn-soft" id="b-trim-play">▶ 播放</button>
+              <button type="button" class="btn-soft btn-accent-soft" id="b-trim-in" data-tip="trim_set_in_out">设入点 I</button>
+              <button type="button" class="btn-soft btn-accent-soft" id="b-trim-out" data-tip="trim_set_in_out">设出点 O</button>
+              <button type="button" class="btn-soft" id="b-trim-kf-prev" data-tip="trim_nudge">⇤ 上一关键帧</button>
+              <button type="button" class="btn-soft" id="b-trim-kf-next" data-tip="trim_nudge">下一关键帧 ⇥</button>
+              <div class="trim-nudge">
+                <button type="button" class="btn-soft" id="b-trim-minus" data-tip="trim_nudge">−0.1s</button>
+                <button type="button" class="btn-soft" id="b-trim-plus" data-tip="trim_nudge">+0.1s</button>
+              </div>
+              <div class="trim-snap-seg" id="b-trim-snap" role="group" aria-label="吸附方向">
+                <button type="button" class="is-active" data-snap="prev">吸附上一个</button>
+                <button type="button" data-snap="next">吸附下一个</button>
+              </div>
+            </div>
+
+            <div class="trim-readouts">
+              <div class="trim-readout"><span>当前位置</span><strong class="mono" id="b-trim-now">00:00.0</strong></div>
+              <div class="trim-readout"><span>入点</span><strong class="mono" id="b-trim-in-v">00:00.0</strong></div>
+              <div class="trim-readout"><span>出点</span><strong class="mono" id="b-trim-out-v">00:00.0</strong></div>
+              <div class="trim-readout is-accent"><span>吸附后实际入点</span><strong class="mono" id="b-trim-snap-v">00:00.0</strong></div>
+              <div class="trim-readout is-accent"><span>裁剪后时长</span><strong class="mono" id="b-trim-dur-v">00:00.0</strong></div>
+              <div class="trim-readout"><span>关键帧</span><strong class="mono" id="b-trim-kf-v">—</strong></div>
+            </div>
+
+            <div class="trim-outbar">
+              <label class="inline-chk">
+                <input type="checkbox" id="b-trim-restore" checked />
+                <span class="tip-term" data-tip="trim_restore_date">恢复拍摄日期（模式 A）<i class="tip-i">i</i></span>
+              </label>
+              <div class="trim-outdir">
+                <span class="tip-term" data-tip="trim_outdir">输出目录<i class="tip-i">i</i></span>
+                <input type="text" class="w-ctl mono" id="b-trim-outdir" readonly placeholder="默认原片同级 _裁剪" />
+                <button type="button" class="btn-soft" id="b-trim-outdir-browse">浏览…</button>
+                <button type="button" class="btn-soft" id="b-trim-outdir-reset">默认 _裁剪</button>
+              </div>
+            </div>
+
+            <div class="trim-hint" id="b-trim-hint" title=""></div>
+
+            <div class="trim-done" id="b-trim-done">
+              <div class="trim-done-text">
+                <div class="trim-done-line"><span id="b-trim-done-label">✓ 已完成：</span><strong class="mono" id="b-trim-done-path"></strong><span id="b-trim-done-meta"></span></div>
+                <div class="trim-done-dir mono" id="b-trim-done-dir"></div>
+              </div>
+              <button type="button" class="btn-soft btn-accent-soft" id="b-trim-open-folder">打开输出文件夹</button>
+            </div>
+          </section>
+        </div>
+      </div>
     </div>
 
     <footer class="window-dock">
@@ -210,6 +330,11 @@
       <div class="dock-left" id="b-dock-tab2" style="display: none">
         <span class="layer-pill ok">安全线：原片只读 · 原子替换</span>
         <button type="button" class="btn-soft" id="b-stop-recover" disabled>停止</button>
+      </div>
+      <div class="dock-left" id="b-dock-tab3" style="display: none">
+        <button type="button" class="btn-forest" id="b-trim-start" data-tip="trim_start">开始无损裁剪</button>
+        <button type="button" class="btn-soft" id="b-trim-stop" disabled>停止</button>
+        <span class="layer-pill ok">原片只读 · 不重新编码</span>
       </div>
       <div class="dock-prog">
         <div class="dock-prog-top">
