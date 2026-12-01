@@ -27,6 +27,7 @@ export const IPC = {
   openOutput: 'shell:open-output',
   revealPath: 'shell:reveal-path',
   gpuDetected: 'app:gpu-detected',
+  ffmpegStatus: 'app:ffmpeg-status',
   showError: 'app:show-error'
 } as const
 

@@ -8,6 +8,7 @@ import type {
   CompressFinishedPayload,
   CompressProgressEvent,
   CompressStartPayload,
+  FfmpegStatus,
   GpuInfo,
   OpenFolderRequest,
   Preset,
@@ -73,6 +74,12 @@ const api: ClipPressApi = {
     ipcRenderer.on(IPC.gpuDetected, listener)
     return () => ipcRenderer.removeListener(IPC.gpuDetected, listener)
   },
+  onFfmpegStatus: (cb: (status: FfmpegStatus) => void) => {
+    const listener = (_: unknown, status: FfmpegStatus): void => cb(status)
+    ipcRenderer.on(IPC.ffmpegStatus, listener)
+    return () => ipcRenderer.removeListener(IPC.ffmpegStatus, listener)
+  },
+  startupTiming: Boolean(process.env['CLIPPRESS_STARTUP_LOG']),
   getPlatform: () => process.platform
 }
 
