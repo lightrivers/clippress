@@ -22,6 +22,9 @@ directories:
 files:
   - out/**
   - package.json
+  # koffi 的 index.js 会 require 它自己的 src/koffi（运行时需要，别排除）；
+  # vendor（编译头文件）和 doc 只在本地编译时用，不进包。
+  - "!node_modules/koffi/{vendor,doc}/**"
 
 # 内置 FFmpeg：resources/bin → <app>/resources/bin
 # 运行时 ffmpeg-locator 读取 process.resourcesPath/bin
@@ -72,7 +75,10 @@ nsis:
 mac:
   icon: build/icon.icns
   category: public.app-category.video
-  identity: null              # 不签名（CI 同时设置 CSC_IDENTITY_AUTO_DISCOVERY=false）
+  # identity: "-" 是 ad-hoc 签名：不需要证书、不需要钥匙串，但 Apple Silicon 要求
+  # 至少 ad-hoc 签名，否则内核拒绝执行、Gatekeeper 报「已损坏」。不要写 null（会整个跳过签名）。
+  identity: "-"
+  # CI 同时设置 CSC_IDENTITY_AUTO_DISCOVERY=false，避免自动找证书。
   hardenedRuntime: false
   gatekeeperAssess: false
   target:
