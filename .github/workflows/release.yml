@@ -39,6 +39,9 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Typecheck
+        run: npm run typecheck
+
       - name: Run unit tests
         run: npm test
 
@@ -73,16 +76,33 @@ jobs:
       - name: Compile (electron-vite)
         run: npm run build
 
-      - name: Package (NSIS + portable)
+      - name: Package (NSIS + zip)
         run: npx electron-builder --win --x64 --publish never
+
+      # 闸门：确认 ffmpeg / ffprobe / koffi 真的进了安装包，漏带就让构建失败，
+      # 而不是等用户打开才发现（electron-builder 在 extraResources 缺失时只 warn）。
+      - name: Assert bundled runtime (Windows)
+        shell: pwsh
+        run: |
+          $dirs = Get-ChildItem -Directory release | ForEach-Object { Join-Path $_.FullName 'win-unpacked' }
+          foreach ($dir in $dirs) {
+            $ffmpeg = Join-Path $dir 'resources/bin/ffmpeg.exe'
+            $ffprobe = Join-Path $dir 'resources/bin/ffprobe.exe'
+            if (-not (Test-Path $ffmpeg)) { throw "missing $ffmpeg" }
+            if (-not (Test-Path $ffprobe)) { throw "missing $ffprobe" }
+            if ((Get-Item $ffmpeg).Length -lt 20MB) { throw "ffmpeg too small: $ffmpeg" }
+            $koffi = Get-ChildItem -Recurse -Path (Join-Path $dir 'resources/app.asar.unpacked/node_modules/@koromix') -Filter '*.node' -ErrorAction SilentlyContinue
+            if (-not $koffi) { throw "missing koffi native module under $dir" }
+          }
+          Write-Host 'bundled runtime OK'
 
       - name: Upload Windows artifacts
         uses: actions/upload-artifact@v4
         with:
           name: clippress-win-x64
           path: |
-            release/**/*.exe
-            release/**/*.zip
+            release/*/ClipPress-Setup-*.exe
+            release/*/ClipPress-*-win.zip
           if-no-files-found: error
           retention-days: 14
 
@@ -117,8 +137,19 @@ jobs:
       - name: Compile (electron-vite)
         run: npm run build
 
-      - name: Package (dmg arm64, unsigned)
+      - name: Package (dmg arm64, ad-hoc signed)
         run: npx electron-builder --mac dmg --arm64 --publish never
+
+      - name: Verify ad-hoc code signature
+        run: codesign --verify --deep --strict --verbose=2 release/*/mac*/ClipPress.app
+
+      - name: Assert bundled runtime (macOS)
+        run: |
+          test -f release/*/mac*/ClipPress.app/Contents/Resources/bin/ffmpeg
+          test -f release/*/mac*/ClipPress.app/Contents/Resources/bin/ffprobe
+          find release -path '*/app.asar.unpacked/node_modules/@koromix/*' -name '*.node' | grep -q .
+          echo 'bundled runtime OK'
+
 
       - name: Upload macOS arm64 artifact
         uses: actions/upload-artifact@v4
@@ -160,8 +191,19 @@ jobs:
       - name: Compile (electron-vite)
         run: npm run build
 
-      - name: Package (dmg x64, unsigned)
+      - name: Package (dmg x64, ad-hoc signed)
         run: npx electron-builder --mac dmg --x64 --publish never
+
+      - name: Verify ad-hoc code signature
+        run: codesign --verify --deep --strict --verbose=2 release/*/mac*/ClipPress.app
+
+      - name: Assert bundled runtime (macOS)
+        run: |
+          test -f release/*/mac*/ClipPress.app/Contents/Resources/bin/ffmpeg
+          test -f release/*/mac*/ClipPress.app/Contents/Resources/bin/ffprobe
+          find release -path '*/app.asar.unpacked/node_modules/@koromix/*' -name '*.node' | grep -q .
+          echo 'bundled runtime OK'
+
 
       - name: Upload macOS x64 artifact
         uses: actions/upload-artifact@v4
@@ -186,16 +228,16 @@ jobs:
           merge-multiple: true
 
       - name: List collected installers
-        run: find release -type f -printf '%p  %s bytes\n' | sort
+        run: find release -maxdepth 2 -type f -printf '%p  %s bytes\n' | sort
 
       - name: Create / update GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          # 收集所有 exe / zip / dmg；glob 支持 release/ 下的版本子目录
+          # 只收安装包本体：ClipPress-* 前缀排除了 win-unpacked 里裸的 ClipPress.exe / ffmpeg.exe
           files: |
-            release/**/*.exe
-            release/**/*.zip
-            release/**/*.dmg
+            release/**/ClipPress-*.exe
+            release/**/ClipPress-*.zip
+            release/**/ClipPress-*.dmg
           # body 会被 prepend 到自动生成的 release notes 前面
           generate_release_notes: true
           fail_on_unmatched_files: true
@@ -206,13 +248,19 @@ jobs:
 
             macOS：`ClipPress-<version>-arm64.dmg`（Apple Silicon）/ `ClipPress-<version>-x64.dmg`（Intel）。
 
+            ### Windows 未签名提示
+
+            本项目未购买代码签名证书，首次运行安装包时会弹「Windows 已保护你的电脑」：
+            点「更多信息」→「仍要运行」即可。这是未签名程序的系统提示，不是病毒。
+
             ### macOS 未签名提示（重要）
 
-            本项目暂未购买 Apple 开发者证书，dmg 内 App 未签名、未公证。首次打开若提示
-            「无法打开“ClipPress”，因为 Apple 无法验证此 App 是否包含恶意软件」：
+            本项目暂未购买 Apple 开发者证书，App 只做了 ad-hoc 签名、未公证。首次打开会被
+            Gatekeeper 拦下（macOS 15 起已不能用「右键 → 打开」绕过）：
 
-            1. 在「访达 → 应用程序」里**右键点 ClipPress → 打开**，弹窗里再点一次「打开」；
-            2. 或者终端执行一键放行：
+            1. 先把 App 拖进「应用程序」，双击一次，弹窗点「完成」；
+            2. 打开 **系统设置 → 隐私与安全性 → 安全性**，在底部点「仍要打开」，再确认一次；
+            3. 或者终端一键放行（推荐，最省事）：
                ```bash
                xattr -cr /Applications/ClipPress.app
                ```

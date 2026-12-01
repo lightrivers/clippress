@@ -93,24 +93,27 @@ ClipPress 用一条本地流水线解决三件事：
 
 安装包已内置 ffmpeg / ffprobe，**无需另外安装 FFmpeg**。
 
+> **Windows 未签名提示**：本项目未购买代码签名证书，首次运行安装包会弹「Windows 已保护你的电脑」——点「更多信息」→「仍要运行」即可，不是病毒。
+
 ### macOS 13+（Apple Silicon / Intel）
 
 - Apple Silicon（M1/M2/M3/M4）：`ClipPress-<版本>-arm64.dmg`
 - Intel：`ClipPress-<版本>-x64.dmg`
 
 > [!IMPORTANT]
-> **macOS 未签名：首次打开会提示「无法验证开发者」**
+> **macOS 未签名：首次打开会被 Gatekeeper 拦下**
 >
-> 本项目暂未购买 Apple 开发者证书，App 没有签名和公证，这是**正常现象**，不是文件损坏。任选一种方式放行即可：
+> 本项目暂未购买 Apple 开发者证书，App 只做了 **ad-hoc 签名**、没有公证，所以首次打开会提示「Apple 无法验证此 App 是否包含恶意软件」，这是**正常现象**。
+> **macOS 15（Sequoia）起已经不能用「右键 → 打开」绕过**，请用下面两种方式之一：
 >
-> **方式一（推荐，图形界面）**
-> 打开「访达 → 应用程序」，**按住 Control 键点按（或右键）ClipPress → 打开**；弹窗里再点一次「**打开**」。之后双击就能正常启动。
->
-> **方式二（终端一键放行，最省事）**
+> **方式一（终端一键放行，最省事）**
 > ```bash
 > xattr -cr /Applications/ClipPress.app
 > ```
 > 回车后不会输出内容，属正常。命令只是清掉 App 的 quarantine 隔离标记，然后正常双击启动即可。
+>
+> **方式二（图形界面）**
+> 双击一次 App，弹窗点「完成」；再打开 **系统设置 → 隐私与安全性 → 安全性**，在底部点「**仍要打开**」，确认一次。之后双击就能正常启动。
 >
 > 如果 App 放在别处，把路径换成实际位置，例如：
 > ```bash
@@ -175,7 +178,7 @@ npm run icons          # = node scripts/generate-icons.mjs
 ### 打包
 
 ```bash
-# Windows（在 Windows 上执行）：NSIS 安装包 + 便携版
+# Windows（在 Windows 上执行）：NSIS 安装包 + zip
 npm run dist:win
 # → release/<version>/ClipPress-Setup-<version>-x64.exe
 # → release/<version>/ClipPress-<version>-win.zip
