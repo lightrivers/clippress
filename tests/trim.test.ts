@@ -48,19 +48,21 @@ function trimCommand(overrides: Partial<Parameters<typeof buildTrimCommand>[0]> 
 
 describe('输出命名与去重', () => {
   it('默认输出到原片同级的 _裁剪 子目录，文件名加 _裁剪', () => {
-    const out = buildTrimOutputPath({ src: path.join('D:', 'in', 'DJI_0001.MP4') })
-    expect(out).toBe(path.join('D:', 'in', TRIM_SUBDIR, 'DJI_0001_裁剪.MP4'))
-    expect(trimOutDirFor(path.join('D:', 'in', 'DJI_0001.MP4'))).toBe(
-      path.join('D:', 'in', TRIM_SUBDIR)
-    )
+    // 用绝对临时路径，Windows / macOS / Linux CI 都成立（'D:' 在非 Windows 上不是绝对路径）
+    const dir = tempDir()
+    const src = path.join(dir, 'DJI_0001.MP4')
+    const out = buildTrimOutputPath({ src })
+    expect(out).toBe(path.join(dir, TRIM_SUBDIR, 'DJI_0001_裁剪.MP4'))
+    expect(trimOutDirFor(src)).toBe(path.join(dir, TRIM_SUBDIR))
   })
 
   it('可以自定义输出目录，扩展名不变', () => {
+    const dir = tempDir()
     const out = buildTrimOutputPath({
-      src: path.join('D:', 'in', 'a.mov'),
-      outDir: path.join('D:', 'out')
+      src: path.join(dir, 'a.mov'),
+      outDir: path.join(dir, 'out')
     })
-    expect(out).toBe(path.join('D:', 'out', 'a_裁剪.mov'))
+    expect(out).toBe(path.join(dir, 'out', 'a_裁剪.mov'))
   })
 
   it('重名依次加 _2、_3，绝不覆盖已有文件', () => {
