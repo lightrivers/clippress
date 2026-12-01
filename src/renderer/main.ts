@@ -35,7 +35,6 @@ import {
 } from '../shared/ui-data'
 import {
   gpuCodecOfEncoder,
-  gpuEncoderList,
   gpuParamsForPreset,
   gpuPresetOverride,
   gpuVendorLabel,
@@ -102,6 +101,9 @@ const $ = {
   cfgChips: el<HTMLDivElement>('b-cfg-chips'),
   compressDrop: el<HTMLDivElement>('b-compress-drop'),
   emptyState: el<HTMLDivElement>('b-empty-state'),
+  addBtn: el<HTMLButtonElement>('b-add-btn'),
+  emptyAdd: el<HTMLButtonElement>('b-empty-add'),
+  addMenu: el<HTMLDivElement>('b-add-menu'),
   cardList: el<HTMLDivElement>('b-card-list'),
   queueCount: el<HTMLSpanElement>('b-queue-count'),
   startBtn: el<HTMLButtonElement>('b-start-btn'),
@@ -131,6 +133,7 @@ const $ = {
   bEmpty: el<HTMLDivElement>('b-b-empty'),
   aClear: el<HTMLButtonElement>('b-a-clear'),
   bClear: el<HTMLButtonElement>('b-b-clear'),
+  modeSummary: el<HTMLSpanElement>('b-mode-summary'),
   srcDirLabel: el<HTMLDivElement>('b-src-dir'),
   outDirLabel: el<HTMLDivElement>('b-out-dir'),
   bCount: el<HTMLSpanElement>('b-b-count'),
@@ -164,7 +167,6 @@ const $ = {
   trimEmpty: el<HTMLDivElement>('b-trim-empty'),
   trimList: el<HTMLDivElement>('b-trim-list'),
   trimCount: el<HTMLSpanElement>('b-trim-count'),
-  trimCapsule: el<HTMLSpanElement>('b-trim-capsule'),
   trimPlayerEmpty: el<HTMLDivElement>('b-trim-player-empty'),
   trimVideo: el<HTMLVideoElement>('b-trim-video'),
   trimPlayerTag: el<HTMLSpanElement>('b-trim-player-tag'),
@@ -389,22 +391,24 @@ function renderGpuStatus(): void {
     return
   }
   if (!gpu.vendor) {
-    text.textContent = '无显卡编码'
+    text.textContent = '仅 CPU'
     pill.classList.add('is-muted')
-    pill.title = gpu.label
+    pill.title = '未检测到可用的显卡编码，使用 CPU 编码'
     setDynamicHelp('gpu_status', {
       title: '没有可用的显卡编码',
       body: `${gpu.label}。可继续用 CPU 编码（H.265 / H.264），画质和体积更好；显卡编码需要 AMD AMF 或 NVIDIA NVENC。`
     })
     return
   }
-  text.textContent = `显卡 ${gpuVendorLabel(gpu.vendor)}`
+  text.textContent = `显卡加速 · ${gpuVendorLabel(gpu.vendor)}`
   pill.classList.add('is-ready')
-  pill.title = gpu.label
+  pill.title = '已自动检测显卡，支持 AMD / NVIDIA，无需手动选'
   const hevcText = gpu.hevc ? (gpu.hevc10 ? '可用（支持 10bit）' : '可用（仅 8bit）') : '不可用'
   setDynamicHelp('gpu_status', {
     title: `显卡编码 · ${gpuVendorLabel(gpu.vendor)}`,
-    body: `已检测到 ${gpuEncoderList(gpu.vendor)}：H.265 ${hevcText}，H.264 ${
+    body: `已自动检测显卡（支持 AMD / NVIDIA，无需手动选），本机为 ${gpuVendorLabel(
+      gpu.vendor
+    )}：H.265 ${hevcText}，H.264 ${
       gpu.h264 ? '可用' : '不可用'
     }。显卡编码比 CPU 快约 9 倍，同画质下体积基本持平。`
   })
@@ -770,7 +774,7 @@ function applyRisk(): void {
       item.statusState = 'warn'
       item.statusText = item.checked
         ? '已手动允许重压（注意画质）'
-        : '防止二次压缩：已是低码率 H.264 成品（如 Mimo 导出），再压会变糊'
+        : '防止二次压缩：已是低码率 H.264 成品（如手机剪辑导出），再压会变糊'
     } else {
       if (!item.userTouched) item.checked = true
       if (item.statusState !== 'ok') {
@@ -990,7 +994,7 @@ function renderCards(): void {
         if (item.statusState === 'warn') {
           item.statusText = item.checked
             ? '已手动允许重压（注意画质）'
-            : '防止二次压缩：已是低码率 H.264 成品（如 Mimo 导出），再压会变糊'
+            : '防止二次压缩：已是低码率 H.264 成品（如手机剪辑导出），再压会变糊'
         }
         renderCards()
         refreshSampling()
@@ -1024,6 +1028,9 @@ function updateStartButtons(): void {
     Boolean(state.ffmpeg?.pending)
   $.stopBtn.disabled = !state.running
   $.stopRecoverBtn.disabled = !state.recoveryRunning
+  $.addBtn.disabled = state.running
+  $.emptyAdd.disabled = state.running
+  if (state.running) closeAddMenu()
   // 恢复页的两个开始按钮同样让位给正在跑的裁剪（引擎里 trim 与 recovery 互斥）
   const recoveryStartBtns = [
     el<HTMLButtonElement>('b-a-run'),
@@ -1037,7 +1044,7 @@ function updateStartButtons(): void {
     ? '正在无损裁剪，等这一条结束再开始压片'
     : state.ffmpeg?.pending
       ? '正在检测 ffmpeg，请稍候'
-      : '开始批量处理（Ctrl/⌘ + Enter）'
+      : '开始压制（Ctrl/⌘ + Enter）'
   updateAccelControls()
   updateTrimControls()
 }
@@ -1119,6 +1126,8 @@ function renderRecovery(): void {
   const bEmpty = state.modeB.length === 0
   $.aEmpty.classList.toggle('is-visible', aEmpty)
   $.bEmpty.classList.toggle('is-visible', bEmpty)
+  $.paneA.classList.toggle('is-empty', aEmpty)
+  $.paneB.classList.toggle('is-empty', bEmpty)
   $.aList.classList.toggle('is-hidden', aEmpty)
   $.bList.classList.toggle('is-hidden', bEmpty)
 
@@ -1146,7 +1155,7 @@ function renderRecovery(): void {
         `<div class="clip-meta"><span>采用：<strong class="mono">${escapeHtml(formatLocal(item.targetDate))}</strong></span><span>${escapeHtml(item.dateSource || '待填写')}</span></div></div>` +
         '<div class="layer-row">' +
         layerPill('容器头', item.layers.container) +
-        layerPill('Apple', item.layers.apple) +
+        layerPill('时区', item.layers.apple) +
         layerPill('系统时间', item.layers.fs) +
         '</div>' +
         `<button type="button" class="row-x" data-remove-a="${escapeHtml(item.id)}" title="从列表移除">×</button></div>` +
@@ -1240,9 +1249,23 @@ function renderRecovery(): void {
   })
 
   $.bCount.textContent = state.modeB.length
-    ? `右侧 ${state.modeB.length} 个成品 · 已配对 ${state.modeB.filter((i) => i.targetDate != null).length} 个`
-    : '等待选择左右文件夹'
+    ? `成品 ${state.modeB.length} 条 · 已配对 ${state.modeB.filter((i) => i.targetDate != null).length} 条`
+    : '先选择原片与成品文件夹'
+  updateRecoveryModeSummary()
   updateStartButtons()
+}
+
+/** 顶部模式栏右侧的一句摘要：当前模式已加入多少、能处理多少。 */
+function updateRecoveryModeSummary(): void {
+  if (state.recoveryMode === 'A') {
+    const total = state.modeA.length
+    const ready = state.modeA.filter((item) => item.checked && item.targetDate != null).length
+    $.modeSummary.textContent = total ? `已加入 ${total} 条成品 · 可恢复 ${ready} 条` : '还没有加入成品'
+    return
+  }
+  const total = state.modeB.length
+  const paired = state.modeB.filter((item) => item.targetDate != null).length
+  $.modeSummary.textContent = total ? `成品 ${total} 条 · 已配对 ${paired} 条` : '等待选择原片与成品文件夹'
 }
 
 function findRecovery(mode: 'A' | 'B', id: string): RecoveryItem | undefined {
@@ -1266,7 +1289,7 @@ async function scanModeB(): Promise<void> {
   }
   state.modeB = result.items
   renderRecovery()
-  toast(`双栏扫描完成：${result.items.length} 个成品待配对`)
+  toast(`原片扫描完成：${result.items.length} 个成品待配对`)
 }
 
 const scanModeBDebounced = debounce(() => {
@@ -1291,10 +1314,15 @@ async function pickOutputDir(): Promise<void> {
 
 function setRecoveryMode(mode: 'A' | 'B'): void {
   state.recoveryMode = mode
-  el<HTMLButtonElement>('b-mode-a').classList.toggle('is-mode-active', mode === 'A')
-  el<HTMLButtonElement>('b-mode-b').classList.toggle('is-mode-active', mode === 'B')
+  const modeA = el<HTMLButtonElement>('b-mode-a')
+  const modeB = el<HTMLButtonElement>('b-mode-b')
+  modeA.classList.toggle('is-mode-active', mode === 'A')
+  modeB.classList.toggle('is-mode-active', mode === 'B')
+  modeA.setAttribute('aria-selected', String(mode === 'A'))
+  modeB.setAttribute('aria-selected', String(mode === 'B'))
   $.paneA.style.display = mode === 'A' ? 'flex' : 'none'
   $.paneB.style.display = mode === 'B' ? 'flex' : 'none'
+  updateRecoveryModeSummary()
 }
 
 /* ------------------------------------------------------------------ */
@@ -1618,22 +1646,8 @@ function trimOutputLabel(): string {
 
 function renderTrimStage(): void {
   const item = trimSelected()
-  const preview = trimPreview()
   const hasItem = Boolean(item)
   const duration = trim.duration > 0 ? trim.duration : 0
-
-  // 顶部只放一句当前状态；区间与大时间戳都在时间轴上说，不重复。
-  if (!item) {
-    $.trimCapsule.textContent = '选中左侧一条视频开始'
-  } else if (trim.keyframesLoading) {
-    $.trimCapsule.textContent = '正在读取关键帧…'
-  } else if (trim.keyframesError) {
-    $.trimCapsule.textContent = keyframeErrorText(trim.keyframesError)
-  } else if (!preview.ok) {
-    $.trimCapsule.textContent = preview.reason
-  } else {
-    $.trimCapsule.textContent = '拖动起点 / 终点调整保留段，松手自动对齐关键帧'
-  }
 
   const kfText = trim.keyframesLoading
     ? '关键帧读取中…'
@@ -1707,6 +1721,10 @@ function updateTrimControls(): void {
     text = '松手后自动对齐到最近的关键帧'
   } else if (blocker) {
     text = blocker
+  } else if (trimSelected()) {
+    text = trim.keyframes.length
+      ? `关键帧 ${trim.keyframes.length} 个 · 拖动起点 / 终点调整保留段，松手自动对齐`
+      : '拖动起点 / 终点调整保留段，松手自动对齐'
   }
   $.trimHint.textContent = text
   $.trimHint.title = text
@@ -2510,6 +2528,47 @@ function openFilesForActiveTab(): void {
   }
 }
 
+/* ---------------------------- 添加视频 ▾ ---------------------------- */
+
+let addMenuTrigger: HTMLElement | null = null
+
+function closeAddMenu(): void {
+  $.addMenu.classList.remove('is-open')
+  addMenuTrigger?.setAttribute('aria-expanded', 'false')
+  addMenuTrigger = null
+}
+
+function openAddMenu(trigger: HTMLElement): void {
+  // 菜单用 fixed 定位，挂在哪个按钮下面就把菜单贴到那个按钮下面
+  $.addMenu.classList.add('is-open')
+  trigger.setAttribute('aria-expanded', 'true')
+  addMenuTrigger = trigger
+  const rect = trigger.getBoundingClientRect()
+  const width = $.addMenu.offsetWidth || 210
+  const height = $.addMenu.offsetHeight || 84
+  const left = Math.max(10, Math.min(window.innerWidth - width - 10, rect.left))
+  const below = rect.bottom + 6
+  const top = below + height > window.innerHeight - 10 ? Math.max(10, rect.top - height - 6) : below
+  $.addMenu.style.left = `${Math.round(left)}px`
+  $.addMenu.style.top = `${Math.round(top)}px`
+}
+
+function toggleAddMenu(trigger: HTMLElement): void {
+  if (addMenuTrigger === trigger && $.addMenu.classList.contains('is-open')) closeAddMenu()
+  else openAddMenu(trigger)
+}
+
+async function pickForAdd(kind: 'files' | 'folder'): Promise<void> {
+  closeAddMenu()
+  if (state.running) return
+  if (kind === 'files') {
+    await addPaths(await api.chooseFiles())
+    return
+  }
+  const dir = await api.chooseFolder()
+  if (dir) await addPaths([dir])
+}
+
 function bindStaticEvents(): void {
   document.querySelectorAll<HTMLButtonElement>('[data-tab]').forEach((button) => {
     button.addEventListener('click', () => {
@@ -2554,21 +2613,24 @@ function bindStaticEvents(): void {
     })
   })
 
-  el<HTMLButtonElement>('b-add-files').addEventListener('click', async () => {
-    const paths = await api.chooseFiles()
-    await addPaths(paths)
+  $.addBtn.addEventListener('click', (event) => {
+    event.stopPropagation()
+    if (state.running) return
+    toggleAddMenu($.addBtn)
   })
-  el<HTMLButtonElement>('b-empty-pick').addEventListener('click', async () => {
-    const paths = await api.chooseFiles()
-    await addPaths(paths)
+  $.emptyAdd.addEventListener('click', (event) => {
+    event.stopPropagation()
+    if (state.running) return
+    toggleAddMenu($.emptyAdd)
   })
-  el<HTMLButtonElement>('b-add-folder').addEventListener('click', async () => {
-    const dir = await api.chooseFolder()
-    if (dir) await addPaths([dir])
+  $.addMenu.querySelectorAll<HTMLButtonElement>('[data-add]').forEach((item) => {
+    item.addEventListener('click', () => void pickForAdd(item.dataset.add === 'folder' ? 'folder' : 'files'))
   })
-  el<HTMLButtonElement>('b-empty-folder').addEventListener('click', async () => {
-    const dir = await api.chooseFolder()
-    if (dir) await addPaths([dir])
+  document.addEventListener('click', (event) => {
+    if (!$.addMenu.classList.contains('is-open')) return
+    const target = event.target as Node | null
+    if (target && ($.addMenu.contains(target) || $.addBtn.contains(target) || $.emptyAdd.contains(target))) return
+    closeAddMenu()
   })
 
   $.includeSubdir.addEventListener('change', () => {
@@ -2671,7 +2733,7 @@ function bindStaticEvents(): void {
       return
     }
     toast(
-      `已检测到 ${gpuEncoderList(state.gpu.vendor)} · H.265 ${
+      `显卡加速 · ${gpuVendorLabel(state.gpu.vendor)} · H.265 ${
         state.gpu.hevc10 ? '支持 10bit' : '仅 8bit'
       } · H.264 ${state.gpu.h264 ? '可用' : '不可用'}`,
       6000
@@ -2850,6 +2912,7 @@ function bindStaticEvents(): void {
     } else if (event.key === 'Escape') {
       setDrawer(false)
       setAppMenu(false)
+      closeAddMenu()
       document.querySelectorAll<HTMLDivElement>('.modal-mask.is-open').forEach((mask) => mask.classList.remove('is-open'))
     } else if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
       event.preventDefault()

@@ -169,12 +169,12 @@ export function gpuFailureText(
       ? 'hevc_amf / hevc_nvenc'
       : 'h264_amf / h264_nvenc'
   const reason = detail || `退出码 ${code}`
-  return `显卡编码失败（${name}）：${reason}，可在「微调参数」里改用 CPU 编码`
+  return `显卡编码失败（${name}）：${reason}，可在「高级参数」里改用 CPU 编码`
 }
 
 function gpuValidationHint(encoder: CompressParams['encoder']): string {
   return gpuCodecOfEncoder(encoder)
-    ? '（显卡编码不会自动改用 CPU，可重试或在「微调参数」里改用 CPU 编码）'
+    ? '（显卡编码不会自动改用 CPU，可重试或在「高级参数」里改用 CPU 编码）'
     : ''
 }
 

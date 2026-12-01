@@ -22,19 +22,19 @@ export const STORY_META: Record<
     shortName: '日常瘦身',
     badge: '省约 62%',
     summary: 'x265 10bit · CRF 28 · 原帧率 · 保留原声',
-    scene: 'Action 5 Pro / Mac 裁剪后的日常片批量瘦身'
+    scene: '日常随手拍原片与剪辑导出片，批量瘦身更省空间'
   },
   archive: {
     shortName: '风景无损',
     badge: '0 画质损失',
     summary: '无损直通 · 剥离 720p 附图与废流 · hvc1 + faststart',
-    scene: '高画质风景片入库群晖前快速清洗，手机端秒开秒拖'
+    scene: '高画质风景片入库 NAS 前快速清洗，手机端秒开秒拖'
   },
   wechat: {
     shortName: '微信轻量',
     badge: '省约 85%',
     summary: 'x264 8bit · 上限 1080p · 限速 5Mbps · AAC 128k',
-    scene: '另存一份极轻分享版放 NAS，随时转发朋友圈不卡顿'
+    scene: '另存一份轻量分享版，随时转发不卡顿'
   }
 }
 

@@ -37,7 +37,7 @@
           <span class="status-dot"></span><span class="status-text">检测中…</span>
         </button>
         <button type="button" class="status-pill" id="b-gpu-status" data-tip="gpu_status" title="显卡编码状态">
-          <span class="status-dot"></span><span class="status-text">检测显卡…</span><i class="tip-i" aria-hidden="true">i</i>
+          <span class="status-dot"></span><span class="status-text">检测显卡…</span>
         </button>
         <button type="button" class="app-menu-btn" id="b-app-menu-btn" aria-haspopup="menu" aria-expanded="false" title="应用菜单" aria-label="应用菜单">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
@@ -98,16 +98,17 @@
           </div>
           <div class="capsule-right">
             <button type="button" class="btn-soft" id="b-param-help" data-popover="param_notes" title="参数说明">参数说明</button>
-            <button type="button" class="btn-soft btn-accent-soft" id="b-open-drawer" data-tip="inspector_toggle">⚙ 微调参数</button>
+            <button type="button" class="btn-soft btn-accent-soft" id="b-open-drawer" data-tip="inspector_toggle">高级参数</button>
           </div>
         </div>
 
         <div class="atelier-zone" id="b-compress-drop">
           <div class="zone-toolbar">
             <div class="zone-left">
-              <button type="button" class="btn-soft" id="b-add-files" data-tip="dropzone">+ 选择视频</button>
-              <button type="button" class="btn-soft" id="b-add-folder">+ 选择文件夹</button>
-              <label class="inline-chk">
+              <button type="button" class="btn-soft add-trigger" id="b-add-btn" data-tip="dropzone" aria-haspopup="menu" aria-expanded="false">
+                + 添加视频<svg class="add-caret" width="9" height="9" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M2 3.5 5 6.5 8 3.5"/></svg>
+              </button>
+              <label class="inline-chk" title="选择文件夹时，是否一起扫描子文件夹">
                 <input type="checkbox" id="b-include-subdir" checked />
                 <span>包含子文件夹</span>
               </label>
@@ -129,10 +130,11 @@
               </svg>
             </div>
             <h3>把视频拖到这里，剩下的交给轻压影匣</h3>
-            <p>支持直接拖入 Action 5 Pro 文件夹或 Mac 裁剪好的片段，会自动忽略没用的 <strong>.LRF</strong> 缓存，并预估瘦身后体积。</p>
+            <p>支持直接拖入相机原片文件夹或剪辑软件导出的片段，会自动忽略没用的 <strong>.LRF</strong> 缓存，并预估瘦身后体积。</p>
             <div style="display: flex; gap: 8px; margin-top: 2px">
-              <button type="button" class="btn-forest" id="b-empty-pick">从电脑选视频</button>
-              <button type="button" class="btn-soft" id="b-empty-folder">选择整个文件夹</button>
+              <button type="button" class="btn-forest add-trigger" id="b-empty-add" aria-haspopup="menu" aria-expanded="false">
+                添加视频<svg class="add-caret" width="9" height="9" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M2 3.5 5 6.5 8 3.5"/></svg>
+              </button>
             </div>
           </div>
 
@@ -142,18 +144,14 @@
 
       <!-- Tab 2 -->
       <div class="view-panel" id="panel-recovery">
-        <div class="capsule-bar recovery-modes">
-          <div class="mode-tabs">
-            <button type="button" class="mode-tab is-mode-active" id="b-mode-a" data-tip="mode_a">
-              <strong>自动恢复</strong>
-              <span>选成品文件，自动找回拍摄时间；读不到时用文件名里的日期</span>
-            </button>
-            <button type="button" class="mode-tab" id="b-mode-b" data-tip="mode_b">
-              <strong>双栏配对（Mimo）</strong>
-              <span>左选原片、右选成品，按文件名自动配对</span>
-            </button>
+        <div class="mode-head">
+          <div class="mode-seg" role="tablist" aria-label="恢复方式">
+            <button type="button" class="is-mode-active" id="b-mode-a" role="tab" aria-selected="true" data-tip="mode_a">自动恢复</button>
+            <button type="button" id="b-mode-b" role="tab" aria-selected="false" data-tip="mode_b">从原片恢复</button>
           </div>
-          <div class="capsule-right">
+          <span class="mode-summary" id="b-mode-summary">还没有加入成品</span>
+          <div class="mode-head-right">
+            <button type="button" class="help-q" data-popover="recovery_modes" title="两种恢复方式的区别">?</button>
             <button type="button" class="btn-soft" data-popover="what_is_3layer_time" title="拍摄日期三层说明">日期说明</button>
           </div>
         </div>
@@ -168,20 +166,22 @@
               <span class="zone-note">读视频内部时间；必要时才重新封装，原片不改。</span>
             </div>
             <div class="zone-right">
-              <button type="button" class="btn-soft" id="b-a-pick">+ 添加文件</button>
+              <button type="button" class="btn-soft" id="b-a-pick">+ 添加成品</button>
               <button type="button" class="btn-soft" id="b-a-manual" data-tip="manual_date">手动指定日期</button>
               <button type="button" class="btn-soft btn-danger-soft" id="b-a-clear">清空</button>
               <button type="button" class="btn-forest" id="b-a-run" style="padding: 5px 14px; font-size: 12px">开始恢复</button>
             </div>
           </div>
-            <div class="warm-empty is-visible" id="b-a-empty">
+            <div class="warm-empty recovery-empty is-visible" id="b-a-empty">
               <div class="warm-empty-illus">
-                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
                   <circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" />
                 </svg>
               </div>
-              <h3>把日期不对的成品拖进来</h3>
-              <p>Mac 修剪、Shutter Encoder 等工具处理后会丢掉拍摄日期；能读内部时间就直接同步，必要时才重新封装，原片不改。</p>
+              <div class="recovery-empty-text">
+                <h3>把日期不对的成品拖进来</h3>
+                <p>剪辑、压制后的成品可能丢失拍摄时间；能读视频内部时间就直接同步，必要时才重新封装，原片不改。</p>
+              </div>
             </div>
           <div class="card-queue" id="b-a-list"></div>
         </div>
@@ -203,7 +203,7 @@
             <div class="well-paper well-drop" id="b-well-out" data-well="output">
               <div class="well-head">
                 <strong>右侧：成品文件夹</strong>
-                <span class="layer-pill mismatch">校验后安全替换</span>
+                <span class="layer-pill mismatch">只改成品</span>
               </div>
               <div class="well-path mono" id="b-out-dir">把成品文件夹拖到这里，或点「浏览…」</div>
               <div class="well-actions">
@@ -222,18 +222,20 @@
             </div>
             <div class="zone-right">
               <button type="button" class="btn-soft btn-danger-soft" id="b-b-clear">清空</button>
-              <button type="button" class="btn-forest" id="b-b-run" style="padding: 5px 14px; font-size: 12px">开始配对恢复</button>
+              <button type="button" class="btn-forest" id="b-b-run" style="padding: 5px 14px; font-size: 12px">开始原片恢复</button>
             </div>
           </div>
-            <div class="warm-empty is-visible" id="b-b-empty">
+            <div class="warm-empty recovery-empty is-visible" id="b-b-empty">
               <div class="warm-empty-illus">
-                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
                   <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
                   <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
                 </svg>
               </div>
-              <h3>左边放原片，右边放成品</h3>
-              <p>按「完全同名 → 去掉 _D 前缀 → 日期加序号」自动配对。一对多冲突会标黄并默认跳过，原片不会被修改。</p>
+              <div class="recovery-empty-text">
+                <h3>左边放原片，右边放成品</h3>
+                <p>优先找文件名完全相同的原片；找不到时忽略原片名末尾的 _D（或 -D）再按前缀配对；还找不到就按日期和序号尝试。同一原片对上多个成品会标黄并默认跳过，原片不会被修改。</p>
+              </div>
             </div>
           <div class="card-queue" id="b-b-list"></div>
         </div>
@@ -241,13 +243,6 @@
 
       <!-- Tab 3 · 无损裁剪 -->
       <div class="view-panel" id="panel-trim">
-        <div class="capsule-bar">
-          <div class="capsule-left">
-            <span class="capsule-tag tip-term trim-cap-tip" data-tip="trim_snap">无损裁剪<i class="tip-i">i</i></span>
-            <span id="b-trim-capsule" class="capsule-summary">选中左侧一条视频开始</span>
-          </div>
-        </div>
-
         <div class="trim-layout">
           <!-- 左：复用压制队列卡片，单选一条 -->
           <aside class="atelier-zone trim-queue" id="b-trim-drop">
@@ -359,7 +354,7 @@
 
     <footer class="window-dock">
       <div class="dock-left" id="b-dock-tab1">
-        <button type="button" class="btn-forest" id="b-start-btn" data-tip="start_compress">开始批量处理</button>
+        <button type="button" class="btn-forest" id="b-start-btn" data-tip="start_compress">开始压制</button>
         <button type="button" class="btn-soft" id="b-stop-btn" disabled>停止</button>
         <label class="dock-open-chk">
           <input type="checkbox" id="b-open-folder" checked />
@@ -388,7 +383,7 @@
     <div class="drawer-backdrop" id="b-drawer-mask"></div>
     <aside class="paper-drawer" id="b-drawer">
       <div class="drawer-head">
-        <strong>高级参数手账</strong>
+        <strong>高级参数</strong>
         <button type="button" class="btn-soft" id="b-close-drawer" style="padding: 3px 10px">收起 ✕</button>
       </div>
       <div class="drawer-tip-banner">带虚线的项目悬停可看说明；看不清的术语都收在提示里。</div>
@@ -486,7 +481,7 @@
     <!-- 使用指南 -->
     <div class="modal-mask" id="b-modal-guide">
       <div class="modal-box is-wide">
-        <div class="modal-head"><h3>Action 5 Pro 日常四步极简指南</h3><button type="button" class="btn-soft" data-bclose="b-modal-guide">关闭</button></div>
+        <div class="modal-head"><h3>视频瘦身与日期修复 · 四步指南</h3><button type="button" class="btn-soft" data-bclose="b-modal-guide">关闭</button></div>
         <div class="modal-body"><div class="guide-cards" id="b-guide-cards"></div></div>
       </div>
     </div>
@@ -527,7 +522,7 @@
           <div class="dp-smart-box">
             <label class="dp-field-label" for="b-dp-smart" style="margin: 0">快捷粘贴识别（自动转入上方固定选择器）</label>
             <div class="dp-smart-row">
-              <input type="text" class="w-ctl mono" id="b-dp-smart" placeholder="也可直接粘贴如 20261124_163910 或大疆文件名自动识别…" />
+              <input type="text" class="w-ctl mono" id="b-dp-smart" placeholder="也可直接粘贴如 20261124_163910 或相机文件名自动识别…" />
               <button type="button" class="btn-soft" id="b-dp-parse">识别填入</button>
             </div>
             <div class="dp-smart-msg" id="b-dp-smart-msg"></div>
@@ -538,7 +533,7 @@
           <div class="dp-preview">
             <strong style="color: var(--accent); font-size: 11.5px; margin-bottom: 2px">即将写入的拍摄日期：</strong>
             <div class="dp-prev-line"><span>1. 视频内部时间 (creation_time)</span><span class="mono" id="b-prev-utc">—</span></div>
-            <div class="dp-prev-line"><span>2. 苹果/群晖时区 (+08:00)</span><span class="mono" id="b-prev-apple">—</span></div>
+            <div class="dp-prev-line"><span>2. 相册时区标签 (+08:00)</span><span class="mono" id="b-prev-apple">—</span></div>
             <div class="dp-prev-line"><span>3. 系统创建 / 修改时间</span><span class="mono" id="b-prev-local">—</span></div>
           </div>
         </div>
@@ -558,6 +553,15 @@
           <div id="b-src-list" class="source-list"></div>
         </div>
       </div>
+    </div>
+
+    <div class="add-menu" id="b-add-menu" role="menu" aria-label="添加视频">
+      <button type="button" class="add-menu-item" data-add="files" role="menuitem">
+        <span>选择视频文件…</span><span class="add-menu-hint">可多选</span>
+      </button>
+      <button type="button" class="add-menu-item" data-add="folder" role="menuitem">
+        <span>选择整个文件夹…</span><span class="add-menu-hint">按勾选扫描</span>
+      </button>
     </div>
 
     <div class="rk-tooltip" id="rk-global-tooltip" role="tooltip"></div>

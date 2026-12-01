@@ -53,7 +53,7 @@ export function parseSmartDateInput(rawText: string): SmartDateParseResult {
     reason
   })
   if (!text) {
-    return fail('请输入或粘贴日期文本（如 2026-11-24 16:39:11 或大疆文件名）')
+    return fail('请输入或粘贴日期文本（如 2026-11-24 16:39:11 或相机文件名）')
   }
 
   let y = 0
@@ -78,7 +78,7 @@ export function parseSmartDateInput(rawText: string): SmartDateParseResult {
       /(?:^|[^\d])(20\d{2})(\d{2})(\d{2})[_-]?(\d{2})(\d{2})(\d{2})(?=[^\d]|$)/
     )
     if (!compactMatch) {
-      return fail('未识别到完整日期时间（支持 2026-11-24 16:39、20261124_163910 或 DJI_...MP4）')
+      return fail('未识别到完整日期时间（支持 2026-11-24 16:39、20261124_163910 或相机文件名）')
     }
     y = Number(compactMatch[1])
     m = Number(compactMatch[2])
