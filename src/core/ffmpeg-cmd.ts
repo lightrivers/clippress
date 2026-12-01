@@ -26,6 +26,26 @@ export function metadataArgs(dateMs: number, audioCount: number): string[] {
   return args
 }
 
+/**
+ * 秒数转 ffmpeg 参数文本：最多 6 位小数并去掉尾零（关键帧时间戳来自 ffprobe，精确到微秒）。
+ * 例：10.3 → "10.3"；10.126783 → "10.126783"；5 → "5"。
+ */
+export function formatSecondsArg(seconds: number): string {
+  if (!Number.isFinite(seconds)) throw new Error('时间参数必须是数字')
+  const fixed = seconds.toFixed(6)
+  return fixed.includes('.') ? fixed.replace(/0+$/, '').replace(/\.$/, '') : fixed
+}
+
+/**
+ * 「风景无损」那套流剥离的核心：只映射首条视频主轨 + 音频。
+ * `0:v:0` 天然排除 attached_pic 封面与其余视频流；显式 `-map` 也排除 djmd / dbgi / tmcd 等 data 流，
+ * 不会像 `-map 0` 那样把大疆的陀螺仪/调试数据一起搬进成品。
+ * 压制/重封装只要首条音轨（audio='first'）；裁剪是存档件，保留全部音轨（audio='all'）。
+ */
+export function essenceMapArgs(audio: 'first' | 'all' = 'first'): string[] {
+  return ['-map', '0:v:0', '-map', audio === 'all' ? '0:a?' : '0:a:0?']
+}
+
 export function isNon709(probe: MediaProbe): boolean {
   const joined = `${probe.colorPrimaries} ${probe.colorTransfer} ${probe.colorSpace}`.toLowerCase()
   if (!joined.trim()) return false
@@ -217,10 +237,7 @@ export function buildCompressCommand(options: {
     ...hw,
     '-i',
     options.src,
-    '-map',
-    '0:v:0',
-    '-map',
-    '0:a:0?'
+    ...essenceMapArgs('first')
   ]
 
   if (p.preserve_metadata) {
@@ -270,10 +287,7 @@ export function buildRemuxCommand(options: {
     '0.2',
     '-i',
     options.target,
-    '-map',
-    '0:v:0',
-    '-map',
-    '0:a:0?',
+    ...essenceMapArgs('first'),
     '-c',
     'copy'
   ]
@@ -281,6 +295,75 @@ export function buildRemuxCommand(options: {
   cmd.push('-map_metadata', '0')
   cmd.push(...metadataArgs(options.dateMs, probe.audios.length))
   cmd.push('-write_tmcd', '0', '-movflags', '+faststart+use_metadata_tags')
+  cmd.push('-progress', 'pipe:1', '-nostats', options.tempOut)
+  return cmd
+}
+
+/**
+ * 关键帧对齐的无损裁剪：`-ss` 必须在 `-i` 之前（输入端快速定位），`-t` 是输出时长。
+ *
+ * 三个易踩的坑：
+ * 1. `-ss` 只放输入端：放输出端要解码整段再丢，4K 素材会慢一个数量级；
+ * 2. `-t` 用「出点 − 吸附后的入点」：若用「出点 − 用户原入点」，ffmpeg 实际会回退到前一个关键帧，
+ *    成品末尾就整体前移，时长也不对；
+ * 3. `-avoid_negative_ts make_zero`（配 `-muxpreload 0 -muxdelay 0`）：输入端 `-ss` 会把
+ *    回退到关键帧的那一小段变成负时间戳（实测 5.305s 的成品首包 pts=-0.3003），
+ *    平移到 0 起才是手机/群晖都能直接拖动的干净文件。
+ */
+export function buildTrimCommand(options: {
+  src: string
+  tempOut: string
+  probe: MediaProbe
+  /** 吸附后的入点（秒） */
+  startSec: number
+  /** 用户选的出点（秒） */
+  endSec: number
+  /** 传了就把三层日期写成这个时间；默认 null，靠 -map_metadata 0 原样保留源标签 */
+  dateMs?: number | null
+  /** 默认 true：保留容器与流级元数据 */
+  preserveMetadata?: boolean
+  tools?: ToolPaths
+}): string[] {
+  const tools = options.tools ?? DEFAULT_TOOLS
+  const probe = options.probe
+  if (!probe.video) throw new Error('源文件没有可用的视频流')
+  if (!Number.isFinite(options.startSec) || !Number.isFinite(options.endSec)) {
+    throw new Error('入点/出点必须是数字')
+  }
+  const start = Math.max(0, options.startSec)
+  const duration = options.endSec - start
+  if (!(duration > 0)) throw new Error('出点必须大于吸附后的入点')
+  const ext = path.extname(options.tempOut).toLowerCase()
+  const mp4 = ['.mp4', '.mov', '.m4v'].includes(ext)
+  const preserve = options.preserveMetadata !== false
+  const cmd = [
+    tools.ffmpeg,
+    '-hide_banner',
+    '-loglevel',
+    'error',
+    '-nostdin',
+    '-y',
+    '-stats_period',
+    '0.2',
+    '-ss',
+    formatSecondsArg(start),
+    '-i',
+    options.src,
+    '-t',
+    formatSecondsArg(duration),
+    ...essenceMapArgs('all'),
+    '-c',
+    'copy'
+  ]
+  if (preserve) {
+    cmd.push('-map_metadata', '0')
+    if (options.dateMs != null) cmd.push(...metadataArgs(options.dateMs, probe.audios.length))
+  } else {
+    cmd.push('-map_metadata', '-1')
+  }
+  if (probe.isHevc && mp4) cmd.push('-tag:v', 'hvc1')
+  cmd.push('-avoid_negative_ts', 'make_zero', '-muxpreload', '0', '-muxdelay', '0')
+  if (mp4) cmd.push('-write_tmcd', '0', '-movflags', '+faststart+use_metadata_tags')
   cmd.push('-progress', 'pipe:1', '-nostats', options.tempOut)
   return cmd
 }

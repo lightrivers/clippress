@@ -18,7 +18,12 @@ import type {
   RecoveryScanRequest,
   RecoveryScanResult,
   ScanResult,
-  SourceCandidate
+  SourceCandidate,
+  TrimFinishedPayload,
+  TrimKeyframesResult,
+  TrimProgressEvent,
+  TrimStartPayload,
+  TrimStartResult
 } from '../shared/types'
 
 const api: ClipPressApi = {
@@ -71,6 +76,21 @@ const api: ClipPressApi = {
   },
   listSources: (dir: string, recursive: boolean): Promise<SourceCandidate[]> =>
     ipcRenderer.invoke(IPC.listSources, dir, recursive),
+  listTrimKeyframes: (src: string): Promise<TrimKeyframesResult> =>
+    ipcRenderer.invoke(IPC.trimKeyframes, src),
+  startTrim: (payload: TrimStartPayload): Promise<TrimStartResult> =>
+    ipcRenderer.invoke(IPC.startTrim, payload),
+  stopTrim: () => ipcRenderer.invoke(IPC.stopTrim),
+  onTrimProgress: (cb: (event: TrimProgressEvent) => void) => {
+    const listener = (_: unknown, event: TrimProgressEvent): void => cb(event)
+    ipcRenderer.on(IPC.trimProgress, listener)
+    return () => ipcRenderer.removeListener(IPC.trimProgress, listener)
+  },
+  onTrimFinished: (cb: (event: TrimFinishedPayload) => void) => {
+    const listener = (_: unknown, event: TrimFinishedPayload): void => cb(event)
+    ipcRenderer.on(IPC.trimFinished, listener)
+    return () => ipcRenderer.removeListener(IPC.trimFinished, listener)
+  },
   openOutput: (request: OpenFolderRequest) => ipcRenderer.invoke(IPC.openOutput, request),
   revealPath: (filePath: string) => ipcRenderer.invoke(IPC.revealPath, filePath),
   getFfmpegStatus: () => ipcRenderer.invoke(IPC.startup).then((s) => s.ffmpeg),

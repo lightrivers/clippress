@@ -322,3 +322,62 @@ export interface RecoveryFinishedPayload {
   total: number
   errors: string[]
 }
+
+/** 无损裁剪的入点吸附方向：prev = 向前找关键帧（保留更多画面），next = 向后找（丢掉入点前画面）。 */
+export type TrimSnap = 'prev' | 'next'
+
+export interface TrimStartPayload {
+  src: string
+  startSec: number
+  endSec: number
+  snap: TrimSnap
+  /** 自定义输出目录；省略时为原片同级的 `_裁剪` */
+  outDir?: string
+  /** 裁剪后按「模式 A」恢复拍摄日期；一期默认关，界面后续接入 */
+  restoreDate?: boolean
+}
+
+export interface TrimStartResult {
+  ok: boolean
+  error?: string
+  /** 已经定好的输出路径（去重后的最终名） */
+  outPath?: string
+}
+
+export interface TrimProgressEvent {
+  src: string
+  name: string
+  percent: number
+  phase: 'start' | 'progress' | 'done' | 'error' | 'stopped'
+  error?: string
+}
+
+export interface TrimFinishedPayload {
+  ok: boolean
+  stopped: boolean
+  error: string
+  src: string
+  name: string
+  outPath: string
+  beforeSize: number
+  afterSize: number
+  /** 用户请求的入点 */
+  requestedStartSec: number
+  /** 吸附后的实际入点 */
+  startSec: number
+  endSec: number
+  /** ffprobe 读到的成品时长 */
+  outputDurationSec: number
+  /** 成品首个视频包的 pts；≥ 0 才算干净 */
+  firstPtsSec: number | null
+  dateRestored: boolean
+  elapsed: number
+}
+
+export interface TrimKeyframesResult {
+  src: string
+  duration: number
+  /** 主视频轨的关键帧时间点（秒，升序） */
+  keyframes: number[]
+  error?: string
+}
