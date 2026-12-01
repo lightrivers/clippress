@@ -65,8 +65,8 @@ nsis:
   uninstallDisplayName: ClipPress ${version}
   deleteAppDataOnUninstall: false
 
-zip:
-  artifactName: ClipPress-${version}-x64.zip
+# zip 目标没有单独配置块（schema 里不存在 zip 选项），产物名按默认
+# ClipPress-${version}-x64.zip
 
 # ---------------- macOS ----------------
 mac:
