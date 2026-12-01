@@ -94,7 +94,12 @@ beforeAll(() => {
       }
     },
     store: {},
-    tools: { ffmpeg: 'ffmpeg-bin', ffprobe: 'ffprobe-bin' },
+    // 启动改造后 Context.tools 是异步解析函数，whenFfmpegReady 给就绪快照
+    tools: async () => ({ ffmpeg: 'ffmpeg-bin', ffprobe: 'ffprobe-bin' }),
+    whenFfmpegReady: async () => ({
+      status: { ready: true, pending: false, message: '' },
+      tools: { ffmpeg: 'ffmpeg-bin', ffprobe: 'ffprobe-bin' }
+    }),
     ffmpeg: { ready: true, message: '' }
   } as unknown as Parameters<typeof registerIpc>[0])
 })

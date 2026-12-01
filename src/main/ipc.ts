@@ -624,15 +624,17 @@ export function registerIpc(context: Context): void {
   ipcMain.handle(IPC.trimKeyframes, async (_event, src: string): Promise<TrimKeyframesResult> => {
     const filePath = String(src ?? '')
     if (!filePath) return { src: '', duration: 0, keyframes: [], error: '没有指定文件' }
-    if (!context.ffmpeg.ready) {
-      return { src: filePath, duration: 0, keyframes: [], error: context.ffmpeg.message }
+    const snapshot = await context.whenFfmpegReady()
+    const blocked = commandBlockReason(snapshot.status)
+    if (blocked) {
+      return { src: filePath, duration: 0, keyframes: [], error: blocked }
     }
     try {
-      const probe = await probeMedia(filePath, context.tools)
+      const probe = await probeMedia(filePath, snapshot.tools)
       if (!probe.video) {
         return { src: probe.path, duration: probe.duration, keyframes: [], error: '文件没有视频流' }
       }
-      const keyframes = await listKeyframes(probe.path, context.tools, {
+      const keyframes = await listKeyframes(probe.path, snapshot.tools, {
         streamIndex: mainVideoStreamIndex(probe)
       })
       return {
@@ -650,7 +652,9 @@ export function registerIpc(context: Context): void {
     if (compressAbort || recoveryAbort || sampleAbort) {
       return { ok: false, error: '压片/恢复/试压任务正在运行，请等它结束后再裁剪' }
     }
-    if (!context.ffmpeg.ready) return { ok: false, error: context.ffmpeg.message }
+    const snapshot = await context.whenFfmpegReady()
+    const blocked = commandBlockReason(snapshot.status)
+    if (blocked) return { ok: false, error: blocked }
     if (!payload || typeof payload !== 'object') {
       return { ok: false, error: '裁剪参数不合法' }
     }
@@ -699,11 +703,11 @@ export function registerIpc(context: Context): void {
           outDir: payload.outDir?.trim() ? payload.outDir : null,
           dst: outPath,
           reserved,
-          tools: context.tools,
+          tools: snapshot.tools,
           signal: abort.signal,
           restoreDate,
           dateRestore: restoreDate
-            ? modeADateRestore({ tools: context.tools, fileTimes })
+            ? modeADateRestore({ tools: snapshot.tools, fileTimes })
             : null,
           onProgress: (percent) =>
             send(IPC.trimProgress, {
