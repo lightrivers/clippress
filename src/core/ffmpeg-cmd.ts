@@ -65,6 +65,17 @@ export function fpsOutputFraction(
   return Number.isFinite(n) && n > 0 ? { num: n, den: 1 } : null
 }
 
+/**
+ * 显卡解码参数（放在 -i 之前）：4K HEVC 原片用 CPU 解码是压制/试压的最大瓶颈，
+ * 交给显卡解码后同样片段耗时减半，解码出的画面再回到内存给 x265/x264 编码，成品一致。
+ * 显卡不支持该格式时 ffmpeg 会自动退回软件解码；真失败时调用方会去掉它重试一次。
+ */
+export function hwDecodeArgs(platform: string = process.platform): string[] {
+  if (platform === 'win32') return ['-hwaccel', 'd3d11va']
+  if (platform === 'darwin') return ['-hwaccel', 'videotoolbox']
+  return []
+}
+
 /** 视频编码参数（编码器 / 限速 / 帧率 / 缩放 / 色彩），压制与抽样试压共用，保证两边一致。 */
 export function videoEncodeArgs(p: CompressParams, probe: MediaProbe): string[] {
   const args: string[] = []
@@ -102,11 +113,13 @@ export function buildSampleCommand(options: {
   probe: MediaProbe
   params: CompressParams
   tools?: ToolPaths
+  hwDecode?: boolean
 }): string[] {
   const tools = options.tools ?? DEFAULT_TOOLS
   const p = normalizeParams(options.params)
   if (!options.probe.video) throw new Error('源文件没有可用的视频流')
   if (p.encoder === 'copy') throw new Error('无损直通不需要试压')
+  const hw = options.hwDecode ? hwDecodeArgs() : []
   return [
     tools.ffmpeg,
     '-hide_banner',
@@ -114,6 +127,7 @@ export function buildSampleCommand(options: {
     'error',
     '-nostdin',
     '-y',
+    ...hw,
     '-ss',
     options.startSec.toFixed(3),
     '-t',
@@ -139,12 +153,14 @@ export function buildCompressCommand(options: {
   params: CompressParams
   dateMs: number | null
   tools?: ToolPaths
+  hwDecode?: boolean
 }): string[] {
   const tools = options.tools ?? DEFAULT_TOOLS
   const p = normalizeParams(options.params)
   const probe = options.probe
   if (!probe.video) throw new Error('源文件没有可用的视频流')
   const ext = path.extname(options.tempOut).toLowerCase()
+  const hw = options.hwDecode && p.encoder !== 'copy' ? hwDecodeArgs() : []
   const cmd = [
     tools.ffmpeg,
     '-hide_banner',
@@ -154,6 +170,7 @@ export function buildCompressCommand(options: {
     '-y',
     '-stats_period',
     '0.2',
+    ...hw,
     '-i',
     options.src,
     '-map',

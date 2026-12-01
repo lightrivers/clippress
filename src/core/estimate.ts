@@ -54,6 +54,7 @@ export async function sampleEstimate(options: {
   tools?: ToolPaths
   signal?: AbortSignal
   probe?: MediaProbe
+  hwDecode?: boolean
 }): Promise<SampleEstimateResult> {
   const tools = options.tools ?? DEFAULT_TOOLS
   const params = normalizeParams(options.params)
@@ -64,27 +65,27 @@ export async function sampleEstimate(options: {
   const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'clippress-est-'))
   let bytes = 0
   let seconds = 0
+  // 各段并行试压（显卡解码 + 多进程，4K 素材约 30 秒 → 10 秒）；显卡解码失败的段退回 CPU 解码重试
+  const runSegment = async (seg: SampleSegment, i: number): Promise<{ bytes: number; stopped?: boolean; error?: string }> => {
+    const out = path.join(dir, `seg${i}.${params.encoder === 'libx264' ? 'h264' : 'hevc'}`)
+    const build = (hwDecode: boolean): string[] =>
+      buildSampleCommand({ src: probe.path, out, startSec: seg.start, seconds: seg.seconds, probe, params, tools, hwDecode })
+    let res = await runFfmpegProgress(build(options.hwDecode !== false), { duration: seg.seconds, signal: options.signal })
+    if (!res.stopped && res.code !== 0 && options.hwDecode !== false) {
+      res = await runFfmpegProgress(build(false), { duration: seg.seconds, signal: options.signal })
+    }
+    if (res.stopped) return { bytes: 0, stopped: true }
+    if (res.code !== 0 || !fs.existsSync(out)) return { bytes: 0, error: (res.stderr || '试压失败').trim().slice(-300) }
+    return { bytes: fs.statSync(out).size }
+  }
   try {
-    for (let i = 0; i < segments.length; i++) {
-      if (options.signal?.aborted) return { ok: false, mb: 0, stopped: true }
-      const seg = segments[i]
-      const out = path.join(dir, `seg${i}.${params.encoder === 'libx264' ? 'h264' : 'hevc'}`)
-      const cmd = buildSampleCommand({
-        src: probe.path,
-        out,
-        startSec: seg.start,
-        seconds: seg.seconds,
-        probe,
-        params,
-        tools
-      })
-      const res = await runFfmpegProgress(cmd, { duration: seg.seconds, signal: options.signal })
-      if (res.stopped) return { ok: false, mb: 0, stopped: true }
-      if (res.code !== 0 || !fs.existsSync(out)) {
-        return { ok: false, mb: 0, error: (res.stderr || '试压失败').trim().slice(-300) }
-      }
-      bytes += fs.statSync(out).size
-      seconds += seg.seconds
+    const results = await Promise.all(segments.map((seg, i) => runSegment(seg, i)))
+    if (results.some((r) => r.stopped) || options.signal?.aborted) return { ok: false, mb: 0, stopped: true }
+    const failed = results.find((r) => r.error)
+    if (failed) return { ok: false, mb: 0, error: failed.error }
+    for (let i = 0; i < results.length; i++) {
+      bytes += results[i].bytes
+      seconds += segments[i].seconds
     }
   } finally {
     await fsp.rm(dir, { recursive: true, force: true }).catch(() => undefined)

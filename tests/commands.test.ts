@@ -3,6 +3,7 @@ import {
   buildCompressCommand,
   buildRemuxCommand,
   buildSampleCommand,
+  hwDecodeArgs,
   videoEncodeArgs,
   colorArgs,
   fpsOutputFraction,
@@ -259,6 +260,31 @@ describe('帧率与缩放', () => {
   it('720p 缩放上限为 1280，绝不放大', () => {
     const cmd = dailyCommand({ resolution: '720p' })
     expect(cmd[cmd.indexOf('-vf') + 1]).toContain('min(1280,iw)')
+  })
+})
+
+describe('显卡解码', () => {
+  it('各平台参数', () => {
+    expect(hwDecodeArgs('win32')).toEqual(['-hwaccel', 'd3d11va'])
+    expect(hwDecodeArgs('darwin')).toEqual(['-hwaccel', 'videotoolbox'])
+    expect(hwDecodeArgs('linux')).toEqual([])
+  })
+
+  it('压制命令开启时 -hwaccel 在 -i 之前，无损直通不加', () => {
+    const on = buildCompressCommand({
+      src: 'a.mp4', tempOut: 'o.mp4', probe: makeProbe(), dateMs: DATE, tools: TOOLS, hwDecode: true,
+      params: normalizeParams({ encoder: 'libx265' })
+    })
+    if (process.platform === 'win32' || process.platform === 'darwin') {
+      expect(on.indexOf('-hwaccel')).toBeGreaterThan(0)
+      expect(on.indexOf('-hwaccel')).toBeLessThan(on.indexOf('-i'))
+    }
+    const copy = buildCompressCommand({
+      src: 'a.mp4', tempOut: 'o.mp4', probe: makeProbe(), dateMs: DATE, tools: TOOLS, hwDecode: true,
+      params: normalizeParams({ encoder: 'copy' })
+    })
+    expect(copy).not.toContain('-hwaccel')
+    expect(dailyCommand()).not.toContain('-hwaccel')
   })
 })
 

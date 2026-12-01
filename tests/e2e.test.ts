@@ -18,7 +18,7 @@ import { analyzeModeAFile, recoverAItem, recoverBItem, scanModeB } from '../src/
 import { normalizeParams, reencodeRisk } from '../src/core/presets'
 import { fileTimes } from '../src/main/file-times'
 
-const SRC = 'D:\\DJI\\DJI_001\\DJI_20261124163910_0002_D.MP4'
+const SRC = process.env.CLIPPRESS_E2E_SRC || 'D:\\DJI\\DJI_001\\DJI_20261124163910_0002_D.MP4'
 const FFMPEG =
   process.env.CLIPPRESS_FFMPEG || 'D:\\AIWorkSpace\\tools\\ffmpeg\\bin\\ffmpeg.exe'
 const FFPROBE =
