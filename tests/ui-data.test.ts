@@ -42,6 +42,11 @@ describe('配置条参数摘要', () => {
     expect(presetChips(normalizeParams({ encoder: 'libx264' }))).toHaveLength(3)
     expect(presetChips(normalizeParams({ encoder: 'copy' }))[0]).toBe('无损直通')
   })
+
+  it('音频直通在芯片上说人话：保留原声', () => {
+    expect(presetChips(normalizeParams({ encoder: 'libx265', audio: 'copy' }))[2]).toBe('保留原声')
+    expect(paramChips(normalizeParams({ encoder: 'libx265', audio: 'copy' })).at(-1)).toBe('保留原声')
+  })
 })
 
 describe('视频质量与素材信息', () => {

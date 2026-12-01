@@ -4,13 +4,16 @@ import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
   DEFAULT_PRESETS,
+  PRESET_FILE_VERSION,
   buildDestination,
   estimateOutputMB,
   formatParamSummary,
+  loadPresetsFromFile,
   normalizeParams,
   outputDimensions,
   reencodeRisk,
   sanitizeSuffix,
+  savePresetsToFile,
   uniqueOutputPath,
   validateSubdir
 } from '../src/core/presets'
@@ -56,16 +59,41 @@ describe('三档默认预设', () => {
     expect(DEFAULT_PRESETS[1].params.anti_reencode).toBe(false)
   })
 
-  it('微信预设是 x264 8bit CRF23 限速 5M AAC128', () => {
+  it('微信预设是 x264 8bit CRF23 上限 1080p 原帧率 限速 5M AAC128', () => {
     expect(DEFAULT_PRESETS[2].params).toMatchObject({
       encoder: 'libx264',
       bit_depth: '8bit',
       crf: 23,
       maxrate_enabled: true,
       maxrate_mbps: 5,
+      resolution: '1080p',
+      fps: 'source',
       audio: 'aac128',
       anti_reencode: false
     })
+  })
+
+  it('v1 的微信预设会迁移成 1080p，且用户之后改回原分辨率不会被再次迁移', () => {
+    const dir = tempDir()
+    const file = path.join(dir, 'presets.json')
+    const legacy = JSON.parse(JSON.stringify(DEFAULT_PRESETS)) as typeof DEFAULT_PRESETS
+    legacy[2].params.resolution = 'source'
+    fs.writeFileSync(file, JSON.stringify({ version: 1, presets: legacy }))
+    const first = loadPresetsFromFile(file)
+    expect(first.repaired).toBe(true)
+    expect(first.presets[2].params.resolution).toBe('1080p')
+
+    savePresetsToFile(file, first.presets)
+    const saved = JSON.parse(fs.readFileSync(file, 'utf-8')) as {
+      version: number
+      presets: typeof DEFAULT_PRESETS
+    }
+    expect(saved.version).toBe(PRESET_FILE_VERSION)
+    saved.presets[2].params.resolution = 'source'
+    fs.writeFileSync(file, JSON.stringify(saved))
+    const second = loadPresetsFromFile(file)
+    expect(second.repaired).toBe(false)
+    expect(second.presets[2].params.resolution).toBe('source')
   })
 })
 

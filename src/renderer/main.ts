@@ -57,7 +57,8 @@ import {
   nudgeSeconds,
   previewTrim,
   resolveTrimOutDir,
-  snapLabel,
+  snapTrimEnd,
+  snapTrimStart,
   stepToKeyframe,
   TRIM_STEP_SEC,
   trimKeyAction,
@@ -168,36 +169,31 @@ const $ = {
   trimVideo: el<HTMLVideoElement>('b-trim-video'),
   trimPlayerTag: el<HTMLSpanElement>('b-trim-player-tag'),
   trimTrack: el<HTMLDivElement>('b-trim-track'),
-  trimRange: el<HTMLDivElement>('b-trim-range'),
-  trimPlayed: el<HTMLDivElement>('b-trim-played'),
+  trimCutLeft: el<HTMLDivElement>('b-trim-cut-left'),
+  trimCutRight: el<HTMLDivElement>('b-trim-cut-right'),
+  trimKeep: el<HTMLDivElement>('b-trim-range'),
   trimKfLayer: el<HTMLDivElement>('b-trim-kf-layer'),
   trimMarkIn: el<HTMLDivElement>('b-trim-mark-in'),
   trimMarkOut: el<HTMLDivElement>('b-trim-mark-out'),
   trimHead: el<HTMLDivElement>('b-trim-head'),
-  trimT0: el<HTMLSpanElement>('b-trim-t0'),
-  trimT1: el<HTMLSpanElement>('b-trim-t1'),
-  trimKfCount: el<HTMLSpanElement>('b-trim-kf-count'),
+  trimTimeRow: el<HTMLDivElement>('b-trim-time-row'),
+  trimTimeIn: el<HTMLSpanElement>('b-trim-time-in'),
+  trimTimeOut: el<HTMLSpanElement>('b-trim-time-out'),
   trimPlay: el<HTMLButtonElement>('b-trim-play'),
   trimIn: el<HTMLButtonElement>('b-trim-in'),
   trimOut: el<HTMLButtonElement>('b-trim-out'),
   trimKfPrev: el<HTMLButtonElement>('b-trim-kf-prev'),
   trimKfNext: el<HTMLButtonElement>('b-trim-kf-next'),
-  trimMinus: el<HTMLButtonElement>('b-trim-minus'),
-  trimPlus: el<HTMLButtonElement>('b-trim-plus'),
-  trimSnap: el<HTMLDivElement>('b-trim-snap'),
   trimNow: el<HTMLElement>('b-trim-now'),
-  trimInV: el<HTMLElement>('b-trim-in-v'),
-  trimOutV: el<HTMLElement>('b-trim-out-v'),
-  trimSnapRow: el<HTMLDivElement>('b-trim-snap-row'),
-  trimSnapV: el<HTMLElement>('b-trim-snap-v'),
-  trimDurV: el<HTMLElement>('b-trim-dur-v'),
+  trimSliceV: el<HTMLElement>('b-trim-slice-v'),
+  trimCutV: el<HTMLElement>('b-trim-cut-v'),
+  trimFormat: el<HTMLElement>('b-trim-format'),
   trimRestore: el<HTMLInputElement>('b-trim-restore'),
   trimOutdir: el<HTMLInputElement>('b-trim-outdir'),
   trimAddFiles: el<HTMLButtonElement>('b-trim-add-files'),
   trimAddFolder: el<HTMLButtonElement>('b-trim-add-folder'),
   trimClear: el<HTMLButtonElement>('b-trim-clear'),
   trimOutdirBrowse: el<HTMLButtonElement>('b-trim-outdir-browse'),
-  trimOutdirReset: el<HTMLButtonElement>('b-trim-outdir-reset'),
   trimHint: el<HTMLDivElement>('b-trim-hint'),
   trimDone: el<HTMLDivElement>('b-trim-done'),
   trimDonePath: el<HTMLElement>('b-trim-done-path'),
@@ -284,7 +280,8 @@ interface TrimState {
   duration: number
   inSec: number
   outSec: number
-  snap: TrimSnap
+  /** 正在拖动的手柄；拖动中显示原始位置，松手才吸到关键帧 */
+  drag: { kind: 'in' | 'out'; rawSec: number } | null
   /** 复选框：裁剪后按模式 A 恢复拍摄日期（一期默认勾选） */
   restoreDate: boolean
   /** 自定义输出目录；空串表示默认「原片同级 _裁剪」 */
@@ -306,7 +303,7 @@ const trim: TrimState = {
   duration: 0,
   inSec: 0,
   outSec: 0,
-  snap: 'prev',
+  drag: null,
   restoreDate: true,
   customOutDir: '',
   keyframesLoading: false,
@@ -563,7 +560,6 @@ function renderPresets(): void {
         ? override?.badge ?? preset.badge ?? meta.badge ?? ''
         : preset.badge ?? meta.badge ?? ''
       const chips = presetChips(effective)
-      const etaTag = preset.etaTag ?? meta.etaTag ?? ''
       return (
         `<button type="button" class="story-card${active ? ' is-selected' : ''}" data-preset="${index}" data-tip="preset_${escapeHtml(preset.id)}">` +
         '<div class="story-head"><div class="story-left-head">' +
@@ -574,7 +570,6 @@ function renderPresets(): void {
         `<div class="story-chips">${chips
           .map((chip) => `<span class="tile-chip">${escapeHtml(chip)}</span>`)
           .join('')}</div>` +
-        (etaTag ? `<div class="story-foot">${escapeHtml(etaTag)}</div>` : '') +
         '</button>'
       )
     })
@@ -775,7 +770,7 @@ function applyRisk(): void {
       item.statusState = 'warn'
       item.statusText = item.checked
         ? '已手动允许重压（注意画质）'
-        : '防误二压跳过：已是低码率 H.264 成品（如 Mimo 导出），再压会变糊'
+        : '防止二次压缩：已是低码率 H.264 成品（如 Mimo 导出），再压会变糊'
     } else {
       if (!item.userTouched) item.checked = true
       if (item.statusState !== 'ok') {
@@ -995,7 +990,7 @@ function renderCards(): void {
         if (item.statusState === 'warn') {
           item.statusText = item.checked
             ? '已手动允许重压（注意画质）'
-            : '防误二压跳过：已是低码率 H.264 成品（如 Mimo 导出），再压会变糊'
+            : '防止二次压缩：已是低码率 H.264 成品（如 Mimo 导出），再压会变糊'
         }
         renderCards()
         refreshSampling()
@@ -1472,6 +1467,9 @@ async function openSourceModal(id: string): Promise<void> {
 /* 无损裁剪                                                            */
 /* ------------------------------------------------------------------ */
 
+/** 引擎的起始切点吸附方向固定为向前；界面已经把手柄吸到关键帧，传精确值即可。 */
+const TRIM_ENGINE_SNAP: TrimSnap = 'prev'
+
 function trimSelected(): CompressItem | undefined {
   return trim.queue.find((item) => item.id === trim.selectedId)
 }
@@ -1481,7 +1479,7 @@ function trimPreview(): TrimPreview {
   return previewTrim({
     startSec: trim.inSec,
     endSec: trim.outSec,
-    snap: trim.snap,
+    snap: TRIM_ENGINE_SNAP,
     keyframes: trim.keyframes,
     durationSec: trim.duration
   })
@@ -1560,9 +1558,62 @@ function updateTrimPlayhead(): void {
   const now = $.trimVideo.currentTime || 0
   const ratio = trimPercentOf(now)
   $.trimHead.style.left = `${ratio}%`
-  $.trimPlayed.style.width = `${ratio}%`
   $.trimNow.textContent = formatTimecode(now)
   $.trimTrack.setAttribute('aria-valuenow', now.toFixed(1))
+}
+
+/** 时间轴下方的两个大时间戳：跟随手柄位置，靠近两端时向内对齐，太挤时上下错开。 */
+function placeTrimTimeLabels(inRatio: number, outRatio: number): void {
+  const tight = outRatio - inRatio < 18
+  $.trimTimeRow.classList.toggle('is-tight', tight)
+  const place = (node: HTMLElement, ratio: number, isStart: boolean): void => {
+    const pct = Math.max(0, Math.min(100, ratio))
+    node.style.left = `${pct}%`
+    let transform = 'translateX(-50%)'
+    if (tight) transform = isStart ? 'translateX(0)' : 'translateX(-100%)'
+    else if (pct < 6) transform = 'translateX(0)'
+    else if (pct > 94) transform = 'translateX(-100%)'
+    node.style.transform = transform
+  }
+  place($.trimTimeIn, inRatio, true)
+  place($.trimTimeOut, outRatio, false)
+}
+
+/** 只更新与拖动相关的几何与读数，拖拽时不重绘关键帧刻度，保证跟手。 */
+function renderTrimTimeline(): void {
+  const empty = !trimSelected() || trim.duration <= 0
+  $.trimTrack.classList.toggle('is-empty', empty)
+  $.trimTimeRow.classList.toggle('is-empty', empty)
+  const inRatio = trimPercentOf(trim.inSec)
+  const outRatio = trimPercentOf(trim.outSec)
+  const keepRatio = Math.max(0, outRatio - inRatio)
+  $.trimMarkIn.style.left = `${inRatio}%`
+  $.trimMarkOut.style.left = `${outRatio}%`
+  $.trimKeep.style.left = `${inRatio}%`
+  $.trimKeep.style.width = `${keepRatio}%`
+  $.trimCutLeft.style.width = `${inRatio}%`
+  $.trimCutRight.style.left = `${outRatio}%`
+  $.trimCutRight.style.width = `${Math.max(0, 100 - outRatio)}%`
+  $.trimKeep.classList.toggle('is-narrow', keepRatio < 7)
+  $.trimCutLeft.classList.toggle('is-narrow', inRatio < 7)
+  $.trimCutRight.classList.toggle('is-narrow', 100 - outRatio < 7)
+  placeTrimTimeLabels(inRatio, outRatio)
+  $.trimTimeIn.textContent = formatTimecode(trim.inSec)
+  $.trimTimeOut.textContent = formatTimecode(trim.outSec)
+  $.trimTimeIn.title = `起点 ${formatTimecode(trim.inSec)}`
+  $.trimTimeOut.title = `终点 ${formatTimecode(trim.outSec)}`
+  const slice = Math.max(0, trim.outSec - trim.inSec)
+  $.trimSliceV.textContent = trim.duration > 0 ? formatTimecode(slice) : '—'
+  $.trimCutV.textContent =
+    trim.duration > 0 ? formatSpan(Math.max(0, trim.duration - slice)) : '—'
+}
+
+/** 输出格式一句话：与引擎一致，mp4/mov/m4v 保持原扩展名，其余统一输出 mp4。 */
+function trimOutputLabel(): string {
+  const item = trimSelected()
+  const ext = (item?.path.match(/\.([a-z0-9]+)$/i)?.[1] || '').toLowerCase()
+  const out = ext === 'mov' || ext === 'm4v' ? ext.toUpperCase() : 'MP4'
+  return `输出 ${out} 原画质 · 不重新编码`
 }
 
 function renderTrimStage(): void {
@@ -1571,29 +1622,19 @@ function renderTrimStage(): void {
   const hasItem = Boolean(item)
   const duration = trim.duration > 0 ? trim.duration : 0
 
-  // 顶部摘要：文件信息 + 吸附后的实际区间
+  // 顶部只放一句当前状态；区间与大时间戳都在时间轴上说，不重复。
   if (!item) {
     $.trimCapsule.textContent = '选中左侧一条视频开始'
+  } else if (trim.keyframesLoading) {
+    $.trimCapsule.textContent = '正在读取关键帧…'
+  } else if (trim.keyframesError) {
+    $.trimCapsule.textContent = keyframeErrorText(trim.keyframesError)
   } else if (!preview.ok) {
-    $.trimCapsule.textContent = `${item.name} · ${preview.reason}`
+    $.trimCapsule.textContent = preview.reason
   } else {
-    const gap = preview.snapped
-      ? `（入点被吸 ${formatSpan(Math.abs(preview.shiftSec))}${preview.shiftSec < 0 ? '，多留画面' : '，丢掉入点前画面'}）`
-      : '（入点正好在关键帧上）'
-    $.trimCapsule.textContent = `${item.name} · 吸附后 ${formatTimecode(preview.startSec)} → ${formatTimecode(
-      preview.endSec
-    )} · 时长 ${formatTimecode(preview.durationSec)}${gap}`
+    $.trimCapsule.textContent = '拖动起点 / 终点调整保留段，松手自动对齐关键帧'
   }
 
-  // 读数
-  $.trimInV.textContent = formatTimecode(trim.inSec)
-  $.trimOutV.textContent = formatTimecode(trim.outSec)
-  $.trimSnapV.textContent = preview.ok ? formatTimecode(preview.startSec) : '—'
-  $.trimDurV.textContent = preview.ok ? formatTimecode(preview.durationSec) : '—'
-  // 「实际入点」只在吸附后与用户设的入点不同时出现
-  $.trimSnapRow.classList.toggle('is-hidden', !(preview.ok && preview.snapped))
-  $.trimT0.textContent = '00:00.0'
-  $.trimT1.textContent = formatTimecode(duration)
   const kfText = trim.keyframesLoading
     ? '关键帧读取中…'
     : trim.keyframesError
@@ -1601,20 +1642,13 @@ function renderTrimStage(): void {
       : trim.keyframes.length
         ? `关键帧 ${trim.keyframes.length} 个`
         : '关键帧 —'
-  $.trimKfCount.textContent = kfText
-  $.trimKfCount.title = kfText
+  $.trimTrack.title = item ? `${kfText} · 拖动起点 / 终点，松手对齐最近关键帧` : ''
   $.trimTrack.setAttribute('aria-valuemax', duration ? duration.toFixed(1) : '0')
+  $.trimFormat.textContent = trimOutputLabel()
+  renderTrimTimeline()
   updateTrimPlayhead()
 
-  // 时间轴：入点/出点标记与区间带
-  const inRatio = trimPercentOf(trim.inSec)
-  const outRatio = trimPercentOf(trim.outSec)
-  $.trimMarkIn.style.left = `${inRatio}%`
-  $.trimMarkOut.style.left = `${outRatio}%`
-  $.trimRange.style.left = `${inRatio}%`
-  $.trimRange.style.width = `${Math.max(0, outRatio - inRatio)}%`
-
-  // 关键帧刻度（可省略，这里画出来只是让「吸到哪」有据可依）
+  // 关键帧刻度：让「会吸到哪」有据可依
   $.trimKfLayer.innerHTML = trim.keyframes
     .map((time) => {
       const ratio = trimPercentOf(time)
@@ -1631,30 +1665,12 @@ function renderTrimStage(): void {
     $.trimPlayerTag.textContent = '—'
   }
 
-  // 吸附方向二选一
-  $.trimSnap.querySelectorAll<HTMLButtonElement>('[data-snap]').forEach((button) => {
-    const active = button.dataset.snap === trim.snap
-    button.classList.toggle('is-active', active)
-    button.setAttribute('aria-pressed', String(active))
-    button.title = snapLabel(active ? trim.snap : (button.dataset.snap as TrimSnap))
-  })
-
   $.trimPlay.textContent = $.trimVideo.paused ? '▶ 播放' : '⏸ 暂停'
   const locked = !hasItem || trim.running
-  ;[
-    $.trimPlay,
-    $.trimIn,
-    $.trimOut,
-    $.trimKfPrev,
-    $.trimKfNext,
-    $.trimMinus,
-    $.trimPlus
-  ].forEach((button) => {
+  ;[$.trimPlay, $.trimIn, $.trimOut, $.trimKfPrev, $.trimKfNext].forEach((button) => {
     button.disabled = locked
   })
-  $.trimSnap.querySelectorAll<HTMLButtonElement>('[data-snap]').forEach((button) => {
-    button.disabled = locked
-  })
+  $.trimTrack.classList.toggle('is-locked', locked || duration <= 0)
   $.trimRestore.disabled = trim.running
   $.trimOutdir.disabled = trim.running
   updateTrimOutdir()
@@ -1664,23 +1680,20 @@ function renderTrimStage(): void {
 
 function updateTrimControls(): void {
   const blocker = trimBlocker()
-  $.trimStart.disabled = blocker !== ''
+  const dragging = trim.drag != null
+  $.trimStart.disabled = blocker !== '' || dragging
   $.trimStop.disabled = !trim.running
-  $.trimStart.title = blocker || '开始无损裁剪（Ctrl/⌘ + Enter）'
+  $.trimStart.title = dragging
+    ? '松开手柄后再开始裁剪'
+    : blocker || '开始无损裁剪（Ctrl/⌘ + Enter）'
   $.trimStop.title = trim.running ? '停止并清理临时文件' : '当前没有裁剪任务'
   // 裁剪进行中，队列与输出目录的操作一并锁住，避免「点了没反应」
-  ;[
-    $.trimAddFiles,
-    $.trimAddFolder,
-    $.trimClear,
-    $.trimOutdirBrowse,
-    $.trimOutdirReset
-  ].forEach((button) => {
+  ;[$.trimAddFiles, $.trimAddFolder, $.trimClear, $.trimOutdirBrowse].forEach((button) => {
     button.disabled = trim.running
     button.title = trim.running ? '正在裁剪，等这一条结束再操作' : ''
   })
 
-  let text: string
+  let text = ''
   let tone: 'muted' | 'busy' | 'error' = 'muted'
   if (trim.error) {
     text = `✕ ${trim.error}`
@@ -1690,31 +1703,10 @@ function updateTrimControls(): void {
       trim.percent
     )}%（点「停止」可中断，临时文件会自动清理）`
     tone = 'busy'
+  } else if (dragging) {
+    text = '松手后自动对齐到最近的关键帧'
   } else if (blocker) {
     text = blocker
-  } else {
-    const preview = trimPreview()
-    if (!preview.ok) {
-      text = preview.reason
-      tone = 'error'
-    } else {
-      const parts = [
-        `吸附后区间 ${formatTimecode(preview.startSec)} → ${formatTimecode(preview.endSec)} · 共 ${formatSpan(
-          preview.durationSec
-        )}`
-      ]
-      if (preview.snapped) {
-        parts.push(
-          `入点被吸 ${formatSpan(Math.abs(preview.shiftSec))}${
-            preview.shiftSec < 0 ? '（往前，多留画面）' : '（往后，丢掉入点前画面）'
-          }`
-        )
-      } else {
-        parts.push('入点正好落在关键帧上')
-      }
-      parts.push(trim.restoreDate ? '完成后补齐拍摄日期' : '不恢复拍摄日期')
-      text = parts.join(' · ')
-    }
   }
   $.trimHint.textContent = text
   $.trimHint.title = text
@@ -1724,11 +1716,10 @@ function updateTrimControls(): void {
 
 function updateTrimOutdir(): void {
   const item = trimSelected()
-  if (!item) {
-    $.trimOutdir.value = trim.customOutDir || '原片同级 _裁剪'
-    return
-  }
-  $.trimOutdir.value = resolveTrimOutDir(item.path, trim.customOutDir)
+  // 输入框里只放用户自己的目录；留空就显示占位提示，空 = 默认 _裁剪。
+  $.trimOutdir.value = trim.customOutDir
+  const resolved = item ? resolveTrimOutDir(item.path, trim.customOutDir) : trim.customOutDir
+  $.trimOutdir.title = resolved ? `实际输出到：${resolved}` : ''
 }
 
 function hideTrimDone(): void {
@@ -1749,7 +1740,7 @@ function showTrimDone(event: TrimFinishedPayload): void {
         event.dateRestored ? ' · 拍摄日期已恢复' : ''
       }${
         Math.abs(event.startSec - event.requestedStartSec) > 1e-3
-          ? ` · 入点已吸附（${formatTimecode(event.requestedStartSec)} → ${formatTimecode(
+          ? ` · 起点已吸附（${formatTimecode(event.requestedStartSec)} → ${formatTimecode(
               event.startSec
             )}）`
           : ''
@@ -1779,19 +1770,18 @@ function seekTrim(seconds: number): void {
 function setTrimIn(): void {
   const item = trimSelected()
   if (!item || trim.running) return
-  const time = Number(clampSeconds($.trimVideo.currentTime || 0, trim.duration).toFixed(3))
-  trim.inSec = time
+  const raw = Number(clampSeconds($.trimVideo.currentTime || 0, trim.duration).toFixed(3))
+  const next = snapTrimStart(trim.keyframes, raw, trim.outSec, trim.duration)
+  trim.inSec = next
   if (!(trim.outSec > trim.inSec)) {
     trim.outSec = trim.duration > trim.inSec ? trim.duration : Number((trim.inSec + 0.1).toFixed(3))
   }
   trim.error = ''
   hideTrimDone()
   renderTrimStage()
-  const preview = trimPreview()
+  const moved = Math.abs(next - raw) > 0.05
   toast(
-    preview.ok
-      ? `入点 ${formatTimecode(trim.inSec)} → 吸附后 ${formatTimecode(preview.startSec)}`
-      : preview.reason,
+    `起点 ${formatTimecode(next)}${moved ? '（已对齐最近关键帧）' : ''}`,
     2400
   )
 }
@@ -1799,15 +1789,20 @@ function setTrimIn(): void {
 function setTrimOut(): void {
   const item = trimSelected()
   if (!item || trim.running) return
-  const time = Number(clampSeconds($.trimVideo.currentTime || 0, trim.duration).toFixed(3))
-  trim.outSec = time
+  const raw = Number(clampSeconds($.trimVideo.currentTime || 0, trim.duration).toFixed(3))
+  const next = snapTrimEnd(trim.keyframes, raw, trim.inSec, trim.duration)
+  trim.outSec = next
   if (!(trim.outSec > trim.inSec)) {
-    trim.inSec = trim.outSec > TRIM_STEP_SEC ? Number((trim.outSec - TRIM_STEP_SEC).toFixed(3)) : 0
+    trim.inSec = snapTrimStart(trim.keyframes, Math.max(0, next - TRIM_STEP_SEC), next, trim.duration)
   }
   trim.error = ''
   hideTrimDone()
   renderTrimStage()
-  toast(`出点 ${formatTimecode(trim.outSec)}（出点不吸附，原样保留）`, 2400)
+  const moved = Math.abs(next - raw) > 0.05
+  toast(
+    `终点 ${formatTimecode(next)}${moved ? '（已对齐最近关键帧）' : ''}`,
+    2400
+  )
 }
 
 function nudgeTrim(delta: number): void {
@@ -1861,6 +1856,7 @@ async function selectTrimItem(id: string): Promise<void> {
   trim.duration = item.duration > 0 ? item.duration : 0
   trim.inSec = 0
   trim.outSec = trim.duration
+  trim.drag = null
   trim.keyframes = []
   trim.keyframesError = ''
   trim.keyframesLoading = true
@@ -1890,6 +1886,11 @@ async function selectTrimItem(id: string): Promise<void> {
     if (!(trim.outSec > 0)) trim.outSec = trim.duration
     if (trim.outSec > trim.duration && trim.duration > 0) trim.outSec = trim.duration
     if (trim.inSec > trim.outSec) trim.inSec = 0
+    // 关键帧读得晚时，之前设的点（或默认片尾）在这里补一次吸附，保证界面上的值就是会裁出来的值。
+    if (trim.keyframes.length) {
+      trim.inSec = snapTrimStart(trim.keyframes, trim.inSec, trim.outSec, trim.duration)
+      trim.outSec = snapTrimEnd(trim.keyframes, trim.outSec, trim.inSec, trim.duration)
+    }
   }
   renderTrimStage()
 }
@@ -1941,15 +1942,13 @@ function updateTrimDock(): void {
   }
   const preview = trimPreview()
   if (trimSelected() && preview.ok) {
-    $.runLabel.textContent = `吸附后 ${formatTimecode(preview.startSec)} → ${formatTimecode(
-      preview.endSec
-    )} · 共 ${formatSpan(preview.durationSec)}`
-    $.runStat.textContent = trim.restoreDate ? '恢复拍摄日期' : '不重新编码'
+    $.runLabel.textContent = '就绪 · 可拖动起点 / 终点'
+    $.runStat.textContent = '不重新编码'
     $.runBar.style.width = '0%'
     return
   }
   $.runLabel.textContent = trim.queue.length
-    ? '选中左侧卡片，设好入点/出点后开始裁剪'
+    ? '选中左侧卡片，设好起点 / 终点后开始裁剪'
     : '等待拖入视频…'
   $.runStat.textContent = '不重新编码'
   $.runBar.style.width = '0%'
@@ -1959,6 +1958,10 @@ async function startTrim(): Promise<void> {
   const item = trimSelected()
   if (!item) {
     toast('先在左侧列表中选中一条视频')
+    return
+  }
+  if (trim.drag) {
+    toast('先松开时间轴上的手柄')
     return
   }
   const blocker = trimBlocker()
@@ -1995,7 +1998,7 @@ async function startTrim(): Promise<void> {
       src: item.path,
       startSec: trim.inSec,
       endSec: trim.outSec,
-      snap: trim.snap,
+      snap: TRIM_ENGINE_SNAP,
       outDir,
       restoreDate: trim.restoreDate
     })
@@ -2057,41 +2060,128 @@ function handleTrimKey(action: TrimKeyAction): void {
   }
 }
 
-/** 时间轴：按下即定位，按住拖动连续定位（播放头跟着走）。 */
+/** 时间轴：点空白处定位播放头；拖起点 / 终点手柄实时改区间，松手吸附关键帧。 */
 function bindTrimTimeline(): void {
   const track = $.trimTrack
-  let dragging = false
-  const seekFromEvent = (event: PointerEvent): void => {
-    const rect = track.getBoundingClientRect()
-    if (!(rect.width > 0) || !(trim.duration > 0)) return
-    const ratio = Math.min(1, Math.max(0, (event.clientX - rect.left) / rect.width))
-    seekTrim(ratio * trim.duration)
+
+  const timeFromClientX = (clientX: number, rect: DOMRect): number => {
+    if (!(rect.width > 0) || !(trim.duration > 0)) return 0
+    const ratio = Math.min(1, Math.max(0, (clientX - rect.left) / rect.width))
+    return ratio * trim.duration
   }
+
+  let seeking = false
   track.addEventListener('pointerdown', (event) => {
-    if (!trimSelected() || trim.running) return
-    dragging = true
+    if (!trimSelected() || trim.running || trim.duration <= 0) return
+    if ((event.target as Element | null)?.closest?.('.trim-handle')) return
+    seeking = true
     try {
       track.setPointerCapture(event.pointerId)
     } catch {
-      /* 合成事件 / 指针已失效时忽略，拖动仍靠 pointermove 的 dragging 标记继续 */
+      /* 合成事件 / 指针已失效时忽略 */
     }
-    seekFromEvent(event)
+    seekTrim(timeFromClientX(event.clientX, track.getBoundingClientRect()))
   })
   track.addEventListener('pointermove', (event) => {
-    if (!dragging) return
-    seekFromEvent(event)
+    if (!seeking) return
+    seekTrim(timeFromClientX(event.clientX, track.getBoundingClientRect()))
   })
-  const stop = (event: PointerEvent): void => {
-    if (!dragging) return
-    dragging = false
+  const stopSeek = (event: PointerEvent): void => {
+    if (!seeking) return
+    seeking = false
     try {
       track.releasePointerCapture(event.pointerId)
     } catch {
       /* 指针已释放 */
     }
   }
-  track.addEventListener('pointerup', stop)
-  track.addEventListener('pointercancel', stop)
+  track.addEventListener('pointerup', stopSeek)
+  track.addEventListener('pointercancel', stopSeek)
+
+  const bindHandle = (handle: HTMLElement, kind: 'in' | 'out'): void => {
+    let active = false
+    let startX = 0
+    let startSec = 0
+    let rect: DOMRect | null = null
+
+    const apply = (clientX: number): void => {
+      if (!rect || !(trim.duration > 0)) return
+      const delta = ((clientX - startX) / Math.max(1, rect.width)) * trim.duration
+      const minGap = Math.min(0.1, trim.duration / 2)
+      let sec = startSec + delta
+      if (kind === 'in') sec = Math.min(sec, trim.outSec - minGap)
+      else sec = Math.max(sec, trim.inSec + minGap)
+      sec = Math.max(0, Math.min(trim.duration, Number(sec.toFixed(3))))
+      if (kind === 'in') trim.inSec = sec
+      else trim.outSec = sec
+      trim.drag = { kind, rawSec: sec }
+      try {
+        $.trimVideo.currentTime = sec
+      } catch {
+        /* 媒体还没加载好时忽略 */
+      }
+      $.trimNow.textContent = formatTimecode(sec)
+      renderTrimTimeline()
+      updateTrimControls()
+    }
+
+    handle.addEventListener('pointerdown', (event) => {
+      if (!trimSelected() || trim.running || !(trim.duration > 0)) return
+      event.preventDefault()
+      event.stopPropagation()
+      active = true
+      startX = event.clientX
+      startSec = kind === 'in' ? trim.inSec : trim.outSec
+      rect = track.getBoundingClientRect()
+      trim.drag = { kind, rawSec: startSec }
+      handle.classList.add('is-dragging')
+      try {
+        handle.setPointerCapture(event.pointerId)
+      } catch {
+        /* 指针捕获不可用时仍靠 pointermove 的 active 标记 */
+      }
+      updateTrimControls()
+    })
+    handle.addEventListener('pointermove', (event) => {
+      if (!active) return
+      event.preventDefault()
+      apply(event.clientX)
+    })
+
+    const finish = (event: PointerEvent): void => {
+      if (!active) return
+      active = false
+      handle.classList.remove('is-dragging')
+      try {
+        handle.releasePointerCapture(event.pointerId)
+      } catch {
+        /* 指针已释放 */
+      }
+      const before = kind === 'in' ? trim.inSec : trim.outSec
+      const snapped =
+        kind === 'in'
+          ? snapTrimStart(trim.keyframes, trim.inSec, trim.outSec, trim.duration)
+          : snapTrimEnd(trim.keyframes, trim.outSec, trim.inSec, trim.duration)
+      if (kind === 'in') trim.inSec = snapped
+      else trim.outSec = snapped
+      trim.drag = null
+      trim.error = ''
+      hideTrimDone()
+      seekTrim(snapped)
+      renderTrimStage()
+      if (Math.abs(snapped - before) > 0.05) {
+        toast(
+          `${kind === 'in' ? '起点' : '终点'}已对齐到最近关键帧 ${formatTimecode(snapped)}`,
+          2000
+        )
+      }
+    }
+    handle.addEventListener('pointerup', finish)
+    handle.addEventListener('pointercancel', finish)
+  }
+
+  bindHandle($.trimMarkIn, 'in')
+  bindHandle($.trimMarkOut, 'out')
 }
 
 function bindTrimEvents(): void {
@@ -2110,6 +2200,7 @@ function bindTrimEvents(): void {
     trim.duration = 0
     trim.inSec = 0
     trim.outSec = 0
+    trim.drag = null
     trim.finished = null
     trim.lastOutPath = ''
     trim.error = ''
@@ -2128,21 +2219,18 @@ function bindTrimEvents(): void {
   $.trimOut.addEventListener('click', setTrimOut)
   $.trimKfPrev.addEventListener('click', () => jumpTrimKeyframe('prev'))
   $.trimKfNext.addEventListener('click', () => jumpTrimKeyframe('next'))
-  $.trimMinus.addEventListener('click', () => nudgeTrim(-TRIM_STEP_SEC))
-  $.trimPlus.addEventListener('click', () => nudgeTrim(TRIM_STEP_SEC))
-  $.trimSnap.querySelectorAll<HTMLButtonElement>('[data-snap]').forEach((button) => {
-    button.addEventListener('click', () => {
-      if (trim.running) return
-      const next = button.dataset.snap === 'next' ? 'next' : 'prev'
-      if (trim.snap === next) return
-      trim.snap = next
-      renderTrimStage()
-      toast(`已切换为「${next === 'prev' ? '向前吸附' : '向后吸附'}」`, 2000)
-    })
-  })
   $.trimRestore.addEventListener('change', () => {
     trim.restoreDate = $.trimRestore.checked
     renderTrimStage()
+  })
+  $.trimOutdir.addEventListener('input', () => {
+    if (trim.running) return
+    trim.customOutDir = $.trimOutdir.value
+  })
+  $.trimOutdir.addEventListener('change', () => {
+    if (trim.running) return
+    trim.customOutDir = $.trimOutdir.value.trim()
+    updateTrimOutdir()
   })
   $.trimOutdirBrowse.addEventListener('click', async () => {
     const dir = await api.chooseFolder()
@@ -2150,11 +2238,6 @@ function bindTrimEvents(): void {
     trim.customOutDir = dir
     updateTrimOutdir()
     toast(`输出目录改为：${dir}`, 2600)
-  })
-  $.trimOutdirReset.addEventListener('click', () => {
-    trim.customOutDir = ''
-    updateTrimOutdir()
-    toast('输出目录已恢复为原片同级 _裁剪', 2400)
   })
   $.trimStart.addEventListener('click', () => void startTrim())
   $.trimStop.addEventListener('click', stopTrim)

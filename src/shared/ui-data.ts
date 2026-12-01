@@ -60,27 +60,24 @@ export const AUDIO_OPTIONS = [
 
 export const STORY_META: Record<
   string,
-  Pick<Preset, 'shortName' | 'badge' | 'etaTag' | 'summary' | 'scene'>
+  Pick<Preset, 'shortName' | 'badge' | 'summary' | 'scene'>
 > = {
   daily: {
     shortName: '日常瘦身',
     badge: '省约 62%',
-    etaTag: '画质无感损失',
-    summary: 'H.265 10bit · 视频质量 28 · 原帧率 · 音频直通',
+    summary: 'H.265 10bit · 视频质量 28 · 原帧率 · 保留原声',
     scene: 'Action 5 Pro / Mac 裁剪后的日常片批量瘦身'
   },
   archive: {
     shortName: '风景无损',
     badge: '0 画质损失',
-    etaTag: '0.3 秒/条',
     summary: '无损直通 · 剥离封面与冗余流 · 手机端秒开',
     scene: '高画质风景片入库群晖前快速清洗，手机端秒开秒拖'
   },
   wechat: {
-    shortName: '微信分享',
+    shortName: '微信轻量',
     badge: '省约 85%',
-    etaTag: '随手转发',
-    summary: 'H.264 8bit · 限速 5Mbps · AAC 128k',
+    summary: 'H.264 8bit · 上限 1080p · 限速 5Mbps · AAC 128k',
     scene: '另存一份极轻分享版放 NAS，随时转发朋友圈不卡顿'
   }
 }
@@ -238,7 +235,7 @@ export function formatParamSummary(
     if (params.resolution !== 'source') parts.push(`上限 ${params.resolution}`)
     parts.push(
       params.audio === 'copy'
-        ? '音频直通'
+        ? '保留原声'
         : params.audio === 'none'
           ? '无音频'
           : params.audio.toUpperCase()
@@ -287,7 +284,7 @@ export function crfHint(crf: number): string {
 }
 
 export function audioLabel(audio: CompressParams['audio']): string {
-  if (audio === 'copy') return '音频直通'
+  if (audio === 'copy') return '保留原声'
   if (audio === 'none') return '无音频'
   return audio === 'aac192' ? 'AAC 192k' : 'AAC 128k'
 }
@@ -312,7 +309,7 @@ export function paramChips(params: CompressParams): string[] {
 
 /** 预设卡上的 3 个芯片：编码 / 分辨率·帧率 / 音频。 */
 export function presetChips(params: CompressParams): string[] {
-  if (params.encoder === 'copy') return ['无损直通', '原分辨率 · 原帧率', '音频直通']
+  if (params.encoder === 'copy') return ['无损直通', '原分辨率 · 原帧率', '保留原声']
   const codec: string =
     params.encoder === 'libx265' || params.encoder === 'gpu_hevc' ? 'H.265' : 'H.264'
   const res = params.resolution === 'source' ? '原分辨率' : `上限 ${params.resolution}`

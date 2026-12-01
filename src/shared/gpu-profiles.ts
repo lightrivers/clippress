@@ -319,7 +319,7 @@ export function gpuPresetSummary(vendor: GpuVendor, params: CompressParams): str
   if (params.fps === 'half') parts.push('帧率减半')
   else if (params.fps !== 'source') parts.push(`${params.fps}fps`)
   if (params.resolution !== 'source') parts.push(`上限 ${params.resolution}`)
-  parts.push(params.audio === 'copy' ? '音频直通' : params.audio.toUpperCase())
+  parts.push(params.audio === 'copy' ? '保留原声' : params.audio.toUpperCase())
   return parts.join(' · ')
 }
 
