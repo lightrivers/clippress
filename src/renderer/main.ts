@@ -21,19 +21,23 @@ import {
   RES_OPTIONS,
   SPEED_OPTIONS,
   STORY_META,
+  crfHint,
   dirNameOf,
   estimateOutputMB,
   fileNameOf,
-  formatParamSummary,
+  formatDurationShort,
   isRiskItem,
-  normalizeParams
+  normalizeParams,
+  paramChips,
+  presetChips,
+  resolutionTag,
+  wouldOverwriteSource
 } from '../shared/ui-data'
 import {
   gpuCodecOfEncoder,
   gpuEncoderList,
   gpuParamsForPreset,
   gpuPresetOverride,
-  gpuPresetSummary,
   gpuVendorLabel,
   isGpuEncoder
 } from '../shared/gpu-profiles'
@@ -94,7 +98,7 @@ function el<T extends HTMLElement>(id: string): T {
 const $ = {
   presetCards: el<HTMLDivElement>('b-preset-cards'),
   curTag: el<HTMLSpanElement>('b-cur-tag'),
-  summaryText: el<HTMLSpanElement>('b-summary-text'),
+  cfgChips: el<HTMLDivElement>('b-cfg-chips'),
   compressDrop: el<HTMLDivElement>('b-compress-drop'),
   emptyState: el<HTMLDivElement>('b-empty-state'),
   cardList: el<HTMLDivElement>('b-card-list'),
@@ -124,6 +128,8 @@ const $ = {
   bList: el<HTMLDivElement>('b-b-list'),
   aEmpty: el<HTMLDivElement>('b-a-empty'),
   bEmpty: el<HTMLDivElement>('b-b-empty'),
+  aClear: el<HTMLButtonElement>('b-a-clear'),
+  bClear: el<HTMLButtonElement>('b-b-clear'),
   srcDirLabel: el<HTMLDivElement>('b-src-dir'),
   outDirLabel: el<HTMLDivElement>('b-out-dir'),
   bCount: el<HTMLSpanElement>('b-b-count'),
@@ -182,9 +188,9 @@ const $ = {
   trimNow: el<HTMLElement>('b-trim-now'),
   trimInV: el<HTMLElement>('b-trim-in-v'),
   trimOutV: el<HTMLElement>('b-trim-out-v'),
+  trimSnapRow: el<HTMLDivElement>('b-trim-snap-row'),
   trimSnapV: el<HTMLElement>('b-trim-snap-v'),
   trimDurV: el<HTMLElement>('b-trim-dur-v'),
-  trimKfV: el<HTMLElement>('b-trim-kf-v'),
   trimRestore: el<HTMLInputElement>('b-trim-restore'),
   trimOutdir: el<HTMLInputElement>('b-trim-outdir'),
   trimAddFiles: el<HTMLButtonElement>('b-trim-add-files'),
@@ -254,7 +260,8 @@ const state: UiState = {
     openFolder: true,
     preferFilename: true,
     lastManualDate: '',
-    accel: 'cpu'
+    accel: 'cpu',
+    protectOriginal: true
   },
   ffmpeg: null,
   gpu: null,
@@ -555,16 +562,8 @@ function renderPresets(): void {
       const badge = gpuCard
         ? override?.badge ?? preset.badge ?? meta.badge ?? ''
         : preset.badge ?? meta.badge ?? ''
-      let spec: string
-      if (!gpuMode) {
-        spec = preset.summary ?? meta.summary ?? ''
-      } else if (gpuCard && vendor) {
-        spec = gpuPresetSummary(vendor, effective)
-      } else if (effective.encoder === 'copy') {
-        spec = '无损直通 · 无需编码，与显卡无关'
-      } else {
-        spec = preset.summary ?? meta.summary ?? ''
-      }
+      const chips = presetChips(effective)
+      const etaTag = preset.etaTag ?? meta.etaTag ?? ''
       return (
         `<button type="button" class="story-card${active ? ' is-selected' : ''}" data-preset="${index}" data-tip="preset_${escapeHtml(preset.id)}">` +
         '<div class="story-head"><div class="story-left-head">' +
@@ -572,7 +571,10 @@ function renderPresets(): void {
         `<div class="story-title">${escapeHtml(preset.name)}</div></div>` +
         `<span class="stamp-badge">${escapeHtml(badge)}</span></div>` +
         `<div class="story-desc">${escapeHtml(preset.scene ?? meta.scene ?? '')}</div>` +
-        `<div class="story-spec">${escapeHtml(spec)}</div>` +
+        `<div class="story-chips">${chips
+          .map((chip) => `<span class="tile-chip">${escapeHtml(chip)}</span>`)
+          .join('')}</div>` +
+        (etaTag ? `<div class="story-foot">${escapeHtml(etaTag)}</div>` : '') +
         '</button>'
       )
     })
@@ -604,12 +606,7 @@ function applyPreset(index: number): void {
   if (!preset) return
   state.presetIdx = index
   state.params = presetParamsFor(preset)
-  state.outCfg.subdir = preset.suggest_subdir || '_output'
-  state.outCfg.suffix = preset.suggest_suffix ?? '_REC'
-  state.outCfg.mode = state.settings.outputMode
-  state.settings.subdir = state.outCfg.subdir
-  state.settings.suffix = state.outCfg.suffix
-  saveSettings({ subdir: state.outCfg.subdir, suffix: state.outCfg.suffix })
+  // 预设只带编码/画质参数；输出目录、子目录、后缀、覆盖保护是用户自己的设置，切换预设不得改动。
   state.queue.forEach((item) => {
     item.userTouched = false
     if (item.progress < 100) item.progress = 0
@@ -628,15 +625,9 @@ function renderSummary(): void {
   const cur = currentPreset()
   const curGpu = gpuMode && cur && gpuCodecOfEncoder(presetParamsFor(cur).encoder)
   $.curTag.textContent = `${cur?.shortName ?? '当前配置'}${curGpu ? ' · 显卡' : ''}`
-  $.summaryText.textContent = formatParamSummary(
-    state.params,
-    {
-      mode: state.outCfg.mode,
-      subdir: state.outCfg.subdir,
-      suffix: state.outCfg.suffix
-    },
-    gpuVendor()
-  )
+  $.cfgChips.innerHTML = paramChips(state.params)
+    .map((chip) => `<span class="cfg-chip">${escapeHtml(chip)}</span>`)
+    .join('')
 }
 
 function fillSelect(
@@ -678,11 +669,13 @@ function syncDrawer(): void {
 
   const bitdepth = el<HTMLSelectElement>('bw-bitdepth')
   bitdepth.disabled = isCopy || isX264
-  el<HTMLDivElement>('bw-box-depth').classList.toggle('is-disabled', isCopy)
+  el<HTMLDivElement>('bw-box-depth').classList.toggle('is-disabled', isCopy || isX264)
+  el<HTMLDivElement>('bw-box-speed').classList.toggle('is-disabled', isCopy)
   const crf = el<HTMLInputElement>('bw-crf')
   crf.disabled = isCopy
   crf.value = String(p.crf)
   el<HTMLElement>('bw-crf-num').textContent = String(p.crf)
+  el<HTMLElement>('bw-crf-hint').textContent = crfHint(p.crf)
   const maxEn = el<HTMLInputElement>('bw-maxrate-en')
   maxEn.disabled = isCopy
   maxEn.checked = p.maxrate_enabled
@@ -690,13 +683,22 @@ function syncDrawer(): void {
   maxrate.disabled = isCopy || !p.maxrate_enabled
   maxrate.value = String(p.maxrate_mbps)
   el<HTMLDivElement>('bw-box-q').classList.toggle('is-disabled', isCopy)
+  el<HTMLDivElement>('bw-box-motion').classList.toggle('is-disabled', isCopy)
+  el<HTMLDivElement>('bw-box-audio').classList.toggle('is-disabled', isCopy)
   el<HTMLSelectElement>('bw-fps').disabled = isCopy
   el<HTMLSelectElement>('bw-res').disabled = isCopy
   el<HTMLSelectElement>('bw-speed').disabled = isCopy
   el<HTMLSelectElement>('bw-audio').disabled = isCopy
-  el<HTMLDivElement>('bw-box-motion').classList.toggle('is-disabled', isCopy)
   el<HTMLInputElement>('bw-meta').checked = p.preserve_metadata
   el<HTMLInputElement>('bw-anti').checked = p.anti_reencode
+
+  const protect = el<HTMLInputElement>('bw-protect')
+  protect.checked = state.settings.protectOriginal
+  el<HTMLDivElement>('bw-output-help').textContent = protect
+    ? '同名输出会自动改名，不会覆盖原片。'
+    : '已关闭覆盖保护：输出到原片同一文件夹且同名时，开始前会逐个列出文件让你确认。'
+  $.dstSubdir.placeholder = protect ? '如 _output' : '可留空（= 原片同一文件夹）'
+
   $.outMode.value = state.outCfg.mode
   $.customDir.value = state.outCfg.dir
   $.customRow.style.display = state.outCfg.mode === 'custom' ? 'flex' : 'none'
@@ -725,9 +727,12 @@ function onDrawerEdit(): void {
   state.params = readDrawerParams()
   // 在抽屉里直接选显卡编码，等同于把顶部开关切到显卡
   state.accel = isGpuEncoder(state.params.encoder) ? 'gpu' : 'cpu'
+  const protect = el<HTMLInputElement>('bw-protect').checked
+  state.settings.protectOriginal = protect
   state.outCfg.mode = $.outMode.value === 'custom' ? 'custom' : 'source'
   state.outCfg.dir = $.customDir.value
-  state.outCfg.subdir = $.dstSubdir.value || '_output'
+  const rawSubdir = $.dstSubdir.value.trim()
+  state.outCfg.subdir = rawSubdir || (protect ? '_output' : '')
   state.outCfg.suffix = $.dstSuffix.value
   state.settings.outputMode = state.outCfg.mode
   state.settings.customDir = state.outCfg.dir
@@ -738,7 +743,8 @@ function onDrawerEdit(): void {
     customDir: state.outCfg.dir,
     subdir: state.outCfg.subdir,
     suffix: state.outCfg.suffix,
-    accel: state.accel
+    accel: state.accel,
+    protectOriginal: protect
   })
   syncDrawer()
   updateAccelControls()
@@ -964,13 +970,16 @@ function renderCards(): void {
               : '公式粗估：按源码率和参数推算，不含画面内容的影响；后台试压完成后会更新'
             : '按当前参数抽 3 段、每段 3 秒试压后外推，误差一般在 10% 以内'
 
+        const codecLabel = item.isH264 ? 'H.264' : 'HEVC'
+        const resTag = resolutionTag(item.width, item.height)
         return (
           `<div class="clip-card ${cardClass}" data-card="${escapeHtml(item.id)}">` +
           '<div class="clip-main">' +
           `<span class="warm-check${item.checked ? ' is-checked' : ''}">${item.checked ? '✓' : ''}</span>` +
-          `<div class="thumb-badge${item.isH264 ? ' is-h264' : ''}"><span>${item.isH264 ? 'H.264' : 'HEVC'}</span><span style="font-weight:400;opacity:.85">${Math.round(item.fps)}p</span></div>` +
+          `<div class="thumb-badge${item.isH264 ? ' is-h264' : ''}"><span>${codecLabel}</span><span style="font-weight:400;opacity:.85">${Math.round(item.fps)}p</span></div>` +
           `<div style="min-width:0"><div class="clip-title">${escapeHtml(item.name)}</div>` +
-          `<div class="clip-meta"><span>${escapeHtml(item.codec || '—')} · ${item.bitDepth}bit</span><span>${item.bitrate.toFixed(1)}M</span><span>拍摄：${escapeHtml(formatLocal(item.shootDate))}</span></div></div>` +
+          `<div class="clip-meta media-line"><span>${item.width}×${item.height}</span><span class="meta-strong">${resTag}</span><span>${Math.round(item.fps)}fps</span><span>${codecLabel} ${item.bitDepth}bit</span><span>时长 ${formatDurationShort(item.duration)}</span></div>` +
+          `<div class="clip-meta"><span>拍摄：${escapeHtml(formatLocal(item.shootDate))}</span><span>码率 ${item.bitrate.toFixed(1)} Mbps</span></div></div>` +
           `<div class="clip-right"><div class="size-delta mono">${delta}</div><span class="save-tag" title="${escapeHtml(saveTip)}">${saveTag}</span></div>` +
           `</div>${note}${progress}</div>`
         )
@@ -1027,7 +1036,7 @@ function updateStartButtons(): void {
   ]
   recoveryStartBtns.forEach((button) => {
     button.disabled = trim.running
-    button.title = trim.running ? '正在无损裁剪，等这一条结束再开始恢复日期' : ''
+    button.title = trim.running ? '正在无损裁剪，等这一条结束再开始恢复' : ''
   })
   $.startBtn.title = trim.running
     ? '正在无损裁剪，等这一条结束再开始压片'
@@ -1136,7 +1145,7 @@ function renderRecovery(): void {
           : ''
       return (
         `<div class="clip-card ${cardClass}${item.checked ? ' is-selected-row' : ''}" data-a="${escapeHtml(item.id)}">` +
-        '<div class="clip-main" style="grid-template-columns:22px 1fr auto">' +
+        '<div class="clip-main" style="grid-template-columns:22px 1fr auto auto">' +
         `<span class="warm-check${item.checked ? ' is-checked' : ''}">${item.checked ? '✓' : ''}</span>` +
         `<div style="min-width:0"><div class="clip-title">${escapeHtml(item.display)}</div>` +
         `<div class="clip-meta"><span>采用：<strong class="mono">${escapeHtml(formatLocal(item.targetDate))}</strong></span><span>${escapeHtml(item.dateSource || '待填写')}</span></div></div>` +
@@ -1144,7 +1153,8 @@ function renderRecovery(): void {
         layerPill('容器头', item.layers.container) +
         layerPill('Apple', item.layers.apple) +
         layerPill('系统时间', item.layers.fs) +
-        '</div></div>' +
+        '</div>' +
+        `<button type="button" class="row-x" data-remove-a="${escapeHtml(item.id)}" title="从列表移除">×</button></div>` +
         (item.warning ? `<div class="warn-note">${escapeHtml(item.warning)}</div>` : '') +
         note +
         prog +
@@ -1166,6 +1176,15 @@ function renderRecovery(): void {
       }
     })
   })
+  $.aList.querySelectorAll<HTMLButtonElement>('[data-remove-a]').forEach((button) => {
+    button.addEventListener('click', (event) => {
+      event.stopPropagation()
+      if (state.recoveryRunning) return
+      state.modeA = state.modeA.filter((entry) => entry.id !== button.dataset.removeA)
+      if (state.selectedA === button.dataset.removeA) state.selectedA = ''
+      renderRecovery()
+    })
+  })
 
   $.bList.innerHTML = state.modeB
     .map((item) => {
@@ -1178,19 +1197,20 @@ function renderRecovery(): void {
             ? 'is-error'
             : 'is-ok'
       const stateText = done
-        ? '已完成 · 原子替换'
+        ? '已完成 · 日期已恢复'
         : item.ambiguous
           ? '需人工确认'
           : item.targetDate == null
             ? '未配对'
-            : '待原子替换'
+            : '待写入日期'
       return (
         `<div class="clip-card ${cardClass}" data-b="${escapeHtml(item.id)}">` +
-        '<div class="clip-main" style="grid-template-columns:22px 1fr auto">' +
+        '<div class="clip-main" style="grid-template-columns:22px 1fr auto auto">' +
         `<span class="warm-check${item.checked ? ' is-checked' : ''}">${item.checked ? '✓' : ''}</span>` +
         `<div style="min-width:0"><div class="clip-title">${escapeHtml(item.display)}</div>` +
         `<div class="clip-meta"><span>原片：${escapeHtml(item.sourceDisplay || '未配对')}</span><span>时间：${escapeHtml(formatLocal(item.targetDate))}</span><span>${escapeHtml(item.dateSource || '—')}</span></div></div>` +
         `<span class="layer-pill ${item.ambiguous ? 'mismatch' : item.targetDate == null ? 'missing' : 'ok'}">${stateText}</span>` +
+        `<button type="button" class="row-x" data-remove-b="${escapeHtml(item.id)}" title="从列表移除">×</button>` +
         '</div>' +
         (item.warning ? `<div class="warn-note">${escapeHtml(item.warning)}</div>` : '') +
         (item.progress > 0
@@ -1214,6 +1234,15 @@ function renderRecovery(): void {
       }
     })
   })
+  $.bList.querySelectorAll<HTMLButtonElement>('[data-remove-b]').forEach((button) => {
+    button.addEventListener('click', (event) => {
+      event.stopPropagation()
+      if (state.recoveryRunning) return
+      state.modeB = state.modeB.filter((entry) => entry.id !== button.dataset.removeB)
+      if (state.selectedB === button.dataset.removeB) state.selectedB = ''
+      renderRecovery()
+    })
+  })
 
   $.bCount.textContent = state.modeB.length
     ? `右侧 ${state.modeB.length} 个成品 · 已配对 ${state.modeB.filter((i) => i.targetDate != null).length} 个`
@@ -1227,7 +1256,7 @@ function findRecovery(mode: 'A' | 'B', id: string): RecoveryItem | undefined {
 
 async function scanModeB(): Promise<void> {
   if (!state.sourceDir || !state.outputDir || state.recoveryRunning) return
-  $.bCount.textContent = '正在只读扫描原片与成品…'
+  $.bCount.textContent = '正在扫描原片与成品…'
   const result = await api.scanRecovery({
     mode: 'B',
     paths: [],
@@ -1369,9 +1398,9 @@ function confirmManualDate(): void {
   item.checked = true
   item.ambiguous = false
   item.layers = { container: 'mismatch', apple: 'mismatch', fs: 'mismatch' }
-  item.status = '待无损补写三层时间'
+  item.status = '待补齐拍摄日期'
   item.warning = ''
-  item.detail = `手动指定拍摄日期 ${preview.local}，将用 -c copy 无损补写内部头并同步系统文件时间。`
+  item.detail = `手动指定拍摄日期 ${preview.local}，将补齐视频内部时间与系统文件时间。`
   state.lastManualDate = preview.local
   saveSettings({ lastManualDate: preview.local })
   el<HTMLDivElement>('b-modal-date').classList.remove('is-open')
@@ -1425,9 +1454,9 @@ async function openSourceModal(id: string): Promise<void> {
         target.action = 'remux'
         target.needsRemux = true
         target.checked = true
-        target.status = '已人工配对 · 待无损补写'
+        target.status = '已人工配对 · 待写入日期'
         target.warning = ''
-        target.detail = `已从左侧只读原片池指定 ${source.name}，将无损写入 ${formatLocal(source.date)}。`
+        target.detail = `已从原片池指定 ${source.name}，将写入 ${formatLocal(source.date)}。`
       } else {
         target.status = '原片无可用时间，请再手动指定日期'
         target.checked = false
@@ -1499,7 +1528,8 @@ function renderTrimList(): void {
           '<div class="clip-main" style="grid-template-columns:18px 1fr">' +
           `<span class="warm-check${selected ? ' is-checked' : ''}">${selected ? '✓' : ''}</span>` +
           `<div style="min-width:0"><div class="clip-title">${escapeHtml(item.name)}</div>` +
-          `<div class="clip-meta"><span>${escapeHtml(item.codec || '—')} · ${item.bitDepth}bit</span>` +
+          `<div class="clip-meta"><span>${item.width}×${item.height}</span><span>${Math.round(item.fps)}fps</span>` +
+          `<span>${escapeHtml(item.codec || '—')} · ${item.bitDepth}bit</span>` +
           `<span>${formatTimecode(item.duration)}</span><span>${formatMB(sizeMB(item.size))}</span></div></div>` +
           '</div>' +
           progress +
@@ -1560,8 +1590,8 @@ function renderTrimStage(): void {
   $.trimOutV.textContent = formatTimecode(trim.outSec)
   $.trimSnapV.textContent = preview.ok ? formatTimecode(preview.startSec) : '—'
   $.trimDurV.textContent = preview.ok ? formatTimecode(preview.durationSec) : '—'
-  // 关键帧数（读取失败时显示失败原因，而不是永远「读取中」）
-  $.trimKfV.textContent = trim.keyframes.length ? `${trim.keyframes.length} 个` : '—'
+  // 「实际入点」只在吸附后与用户设的入点不同时出现
+  $.trimSnapRow.classList.toggle('is-hidden', !(preview.ok && preview.snapped))
   $.trimT0.textContent = '00:00.0'
   $.trimT1.textContent = formatTimecode(duration)
   const kfText = trim.keyframesLoading
@@ -1682,7 +1712,7 @@ function updateTrimControls(): void {
       } else {
         parts.push('入点正好落在关键帧上')
       }
-      parts.push(trim.restoreDate ? '完成后补齐三层拍摄日期' : '不恢复拍摄日期')
+      parts.push(trim.restoreDate ? '完成后补齐拍摄日期' : '不恢复拍摄日期')
       text = parts.join(' · ')
     }
   }
@@ -1914,14 +1944,14 @@ function updateTrimDock(): void {
     $.runLabel.textContent = `吸附后 ${formatTimecode(preview.startSec)} → ${formatTimecode(
       preview.endSec
     )} · 共 ${formatSpan(preview.durationSec)}`
-    $.runStat.textContent = trim.restoreDate ? '恢复拍摄日期' : '原片只读'
+    $.runStat.textContent = trim.restoreDate ? '恢复拍摄日期' : '不重新编码'
     $.runBar.style.width = '0%'
     return
   }
   $.runLabel.textContent = trim.queue.length
     ? '选中左侧卡片，设好入点/出点后开始裁剪'
     : '等待拖入视频…'
-  $.runStat.textContent = '原片只读'
+  $.runStat.textContent = '不重新编码'
   $.runBar.style.width = '0%'
 }
 
@@ -2107,7 +2137,7 @@ function bindTrimEvents(): void {
       if (trim.snap === next) return
       trim.snap = next
       renderTrimStage()
-      toast(`已切换为「${next === 'prev' ? '吸附上一个' : '吸附下一个'}」`, 2000)
+      toast(`已切换为「${next === 'prev' ? '向前吸附' : '向后吸附'}」`, 2000)
     })
   })
   $.trimRestore.addEventListener('change', () => {
@@ -2180,6 +2210,29 @@ async function startCompress(): Promise<void> {
       return
     }
   }
+  const layout = {
+    mode: state.outCfg.mode,
+    dir: state.outCfg.dir,
+    subdir: state.outCfg.subdir,
+    suffix: state.outCfg.suffix
+  }
+  const overwrites = targets.filter((item) =>
+    wouldOverwriteSource(item.path, layout, state.settings.protectOriginal)
+  )
+  if (overwrites.length) {
+    const names = overwrites
+      .slice(0, 5)
+      .map((item) => item.name)
+      .join('、')
+    const more = overwrites.length > 5 ? ` 等 ${overwrites.length} 个文件` : ''
+    if (
+      !window.confirm(
+        `输出会覆盖原片${more}：\n${names}\n\n覆盖后无法撤销，确定继续？`
+      )
+    ) {
+      return
+    }
+  }
   const payload = {
     items: targets.map((item) => ({
       id: item.id,
@@ -2193,7 +2246,8 @@ async function startCompress(): Promise<void> {
       customDir: state.outCfg.dir,
       subdir: state.outCfg.subdir,
       suffix: state.outCfg.suffix,
-      openFolder: $.openFolder.checked
+      openFolder: $.openFolder.checked,
+      protectOriginal: state.settings.protectOriginal
     }
   }
   state.running = true
@@ -2239,7 +2293,7 @@ async function startCompress(): Promise<void> {
 async function startRecovery(mode: 'A' | 'B'): Promise<void> {
   if (state.recoveryRunning || state.running) return
   if (trim.running) {
-    toast('正在无损裁剪，等这一条结束再开始恢复日期', 5000)
+    toast('正在无损裁剪，等这一条结束再开始恢复', 5000)
     return
   }
   const pool = mode === 'A' ? state.modeA : state.modeB
@@ -2397,8 +2451,8 @@ function bindStaticEvents(): void {
         if (!state.recoveryRunning) {
           $.runLabel.textContent = trim.running
             ? '无损裁剪仍在后台进行，切回「无损裁剪」看进度'
-            : '点击「开始恢复日期」或「开始配对恢复」同步三层时间'
-          $.runStat.textContent = trim.running ? `${Math.round(trim.percent)}%` : '原片只读'
+            : '点击「开始恢复」或「开始配对恢复」找回拍摄日期'
+          $.runStat.textContent = trim.running ? `${Math.round(trim.percent)}%` : '不重新编码'
         }
       } else if (tab === 'trim') {
         setDrawer(false)
@@ -2483,7 +2537,7 @@ function bindStaticEvents(): void {
   const drawerInputs = [
     'bw-encoder', 'bw-bitdepth', 'bw-crf', 'bw-maxrate-en', 'bw-maxrate',
     'bw-fps', 'bw-res', 'bw-speed', 'bw-audio', 'bw-subdir', 'bw-suffix',
-    'bw-meta', 'bw-anti', 'bw-outmode'
+    'bw-meta', 'bw-anti', 'bw-outmode', 'bw-protect'
   ]
   drawerInputs.forEach((id) => {
     const node = el<HTMLInputElement | HTMLSelectElement>(id)
@@ -2511,18 +2565,15 @@ function bindStaticEvents(): void {
     renderPresets()
   })
   el<HTMLButtonElement>('bw-reset').addEventListener('click', async () => {
-    if (!window.confirm('恢复三档默认预设并覆盖保存的修改？')) return
-    state.presets = await api.resetPresets()
-    state.presetIdx = 0
-    state.params = presetParamsFor(state.presets[0])
-    state.outCfg.subdir = state.presets[0]?.suggest_subdir ?? '_output'
-    state.outCfg.suffix = state.presets[0]?.suggest_suffix ?? '_REC'
+    if (!window.confirm('恢复当前预设的默认参数？输出设置（目录、后缀、覆盖保护）不会变。')) return
+    state.params = presetParamsFor(currentPreset())
     syncDrawer()
     renderPresets()
     renderSummary()
     applyRisk()
     renderCards()
-    toast('已恢复出厂预设')
+    refreshSampling()
+    toast('已恢复当前预设的默认参数')
   })
 
   $.accelCpu.addEventListener('click', () => setAccel('cpu'))
@@ -2549,6 +2600,20 @@ function bindStaticEvents(): void {
   el<HTMLButtonElement>('b-a-pick').addEventListener('click', async () => {
     const paths = await api.chooseFiles()
     await addRecoveryA(paths)
+  })
+  $.aClear.addEventListener('click', () => {
+    if (state.recoveryRunning) return
+    state.modeA = []
+    state.selectedA = ''
+    renderRecovery()
+    toast('已清空待恢复列表')
+  })
+  $.bClear.addEventListener('click', () => {
+    if (state.recoveryRunning) return
+    state.modeB = []
+    state.selectedB = ''
+    renderRecovery()
+    toast('已清空配对列表')
   })
   el<HTMLButtonElement>('b-a-manual').addEventListener('click', () => {
     const item = state.modeA.find((entry) => entry.id === state.selectedA) ?? state.modeA[0]
@@ -2773,7 +2838,7 @@ function bindIpcEvents(): void {
         item.progress = 100
         item.afterSize = event.afterSize ?? item.afterSize
         item.statusState = 'ok'
-        item.statusText = '完成 · 三层拍摄日期已保留'
+        item.statusText = '完成 · 拍摄日期已保留'
       } else if (event.phase === 'error') {
         item.statusState = 'error'
         item.statusText = event.error || '压制失败'
@@ -2805,7 +2870,7 @@ function bindIpcEvents(): void {
       $.runLabel.textContent = `完成 ${event.ok} 条，失败 ${event.fail} 条`
       toast(`处理结束：成功 ${event.ok} 条，失败 ${event.fail} 条`, 5500)
     } else {
-      $.runLabel.textContent = '全部处理完成！三层拍摄日期均已完整保留'
+      $.runLabel.textContent = '全部处理完成！拍摄日期已保留'
       toast(event.outputDirs.length ? '全部压制完成，输出目录已准备好' : '全部压制完成')
     }
     renderCards()
@@ -2818,13 +2883,13 @@ function bindIpcEvents(): void {
     if (item) {
       item.progress = event.percent
       item.elapsed = event.elapsed ?? item.elapsed
-      if (event.phase === 'start') item.status = '正在恢复三层日期…'
+      if (event.phase === 'start') item.status = '正在找回拍摄日期…'
       else if (event.phase === 'done') {
         item.progress = 100
         item.action = 'none'
         item.needsRemux = false
         item.layers = { container: 'ok', apple: 'ok', fs: 'ok' }
-        item.status = '三层日期已完整对齐'
+        item.status = '拍摄日期已找回'
         item.dateSource = '已写入 +08:00'
       } else if (event.phase === 'error') {
         item.error = event.error || '恢复失败'
@@ -2852,8 +2917,8 @@ function bindIpcEvents(): void {
       $.runLabel.textContent = `恢复完成 ${event.ok} 条，失败 ${event.fail} 条`
       toast(`恢复结束：成功 ${event.ok} 条，失败 ${event.fail} 条`, 5500)
     } else {
-      $.runLabel.textContent = '三层拍摄日期恢复完成'
-      toast('三层拍摄日期已全部同步')
+      $.runLabel.textContent = '拍摄日期恢复完成'
+      toast('拍摄日期已全部同步')
     }
     renderRecovery()
     updateTrimControls()

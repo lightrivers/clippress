@@ -275,8 +275,14 @@ export function buildDestination(options: {
   customDir?: string
   subdir?: string
   reserved?: Set<string>
+  /**
+   * 禁止覆盖原文件，默认开：输出路径与原片同名时自动改成 `名字 (1)`。
+   * 关闭后允许输出到原片同一文件夹并同名（调用方必须先向用户确认）。
+   */
+  protectOriginal?: boolean
 }): string {
   const src = path.resolve(options.src)
+  const protect = options.protectOriginal !== false
   let outdir: string
   if (options.outMode === 'custom') {
     if (!options.customDir) throw new Error('请选择统一输出文件夹')
@@ -285,7 +291,14 @@ export function buildDestination(options: {
       throw new Error('统一输出文件夹不存在，请重新选择')
     }
   } else {
-    outdir = path.join(path.dirname(src), validateSubdir(options.subdir || FALLBACK_HOST_SUBDIR))
+    const rawSubdir = String(options.subdir ?? '').trim()
+    if (!rawSubdir) {
+      // 子目录留空 = 原片同一文件夹；只有关掉「禁止覆盖原文件」才允许
+      if (protect) throw new Error('请输入输出子目录名（例如 _output）')
+      outdir = path.dirname(src)
+    } else {
+      outdir = path.join(path.dirname(src), validateSubdir(rawSubdir))
+    }
   }
   const srcExt = path.extname(src).toLowerCase()
   const outExt = RECOVER_EXTS.has(srcExt) ? srcExt : '.mp4'
@@ -293,7 +306,8 @@ export function buildDestination(options: {
   const suffix = sanitizeSuffix(options.suffix)
   let candidate = path.join(outdir, `${stem}${suffix}${outExt}`)
   if (path.normalize(candidate).toLowerCase() === path.normalize(src).toLowerCase()) {
-    candidate = path.join(outdir, `${stem}${suffix} (1)${outExt}`)
+    if (protect) candidate = path.join(outdir, `${stem}${suffix} (1)${outExt}`)
+    else return candidate
   }
   return uniqueOutputPath(candidate, options.reserved)
 }

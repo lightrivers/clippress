@@ -66,7 +66,8 @@ const SETTINGS: AppSettings = {
   openFolder: false,
   preferFilename: true,
   lastManualDate: '',
-  accel: 'cpu'
+  accel: 'cpu',
+  protectOriginal: true
 }
 
 function contextWith(status: FfmpegStatus, customDir: string): Parameters<typeof registerIpc>[0] {
@@ -98,7 +99,8 @@ function payload(customDir: string): CompressStartPayload {
       customDir,
       subdir: '_out',
       suffix: '_REC',
-      openFolder: false
+      openFolder: false,
+      protectOriginal: true
     }
   }
 }

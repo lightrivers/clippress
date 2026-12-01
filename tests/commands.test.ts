@@ -141,6 +141,12 @@ describe('x264 微信轻量命令', () => {
     const cmd = dailyCommand({ audio: 'copy' })
     expect(cmd[cmd.indexOf('-c:a') + 1]).toBe('copy')
   })
+
+  it('去掉音频时写 -an，不写 -c:a', () => {
+    const cmd = dailyCommand({ audio: 'none' })
+    expect(cmd).toContain('-an')
+    expect(cmd).not.toContain('-c:a')
+  })
 })
 
 describe('copy 无损直通命令', () => {

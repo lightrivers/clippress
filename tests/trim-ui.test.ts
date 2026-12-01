@@ -387,7 +387,7 @@ describe('开始裁剪按钮的禁用原因', () => {
   })
 
   it('吸附方向有对应的大白话标签', () => {
-    expect(snapLabel('prev')).toContain('上一个关键帧')
-    expect(snapLabel('next')).toContain('下一个关键帧')
+    expect(snapLabel('prev')).toContain('向前吸附')
+    expect(snapLabel('next')).toContain('向后吸附')
   })
 })

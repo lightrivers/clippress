@@ -323,5 +323,5 @@ export function trimStartBlocker(input: TrimGateInput): string {
 
 /** 吸附方向的大白话标签，界面与提示共用。 */
 export function snapLabel(snap: TrimSnap): string {
-  return snap === 'next' ? '吸附下一个关键帧（会丢掉入点前的画面）' : '吸附上一个关键帧（保留入点前的画面）'
+  return snap === 'next' ? '向后吸附（丢掉入点前的画面）' : '向前吸附（多留一点画面）'
 }

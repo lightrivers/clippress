@@ -364,7 +364,8 @@ export function registerIpc(context: Context): void {
           outMode: payload.settings.outputMode,
           customDir: payload.settings.customDir,
           subdir: payload.settings.subdir,
-          reserved
+          reserved,
+          protectOriginal: payload.settings.protectOriginal !== false
         })
         jobs.push({ id: item.id, src: item.path, dst, date: item.date, name: item.name })
         await fsp.mkdir(path.dirname(dst), { recursive: true })
@@ -405,6 +406,7 @@ export function registerIpc(context: Context): void {
           dst: job.dst,
           params,
           dateMs: job.date,
+          allowReplaceSource: path.resolve(job.src).toLowerCase() === path.resolve(job.dst).toLowerCase(),
           signal: controller.signal,
           tools: snapshot.tools,
           fileTimes,

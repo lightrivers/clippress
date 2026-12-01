@@ -189,6 +189,30 @@ describe('输出路径与防覆盖', () => {
       })
     ).toThrow(/不存在/)
   })
+
+  it('关闭覆盖保护 + 子目录留空时，输出就是原片路径', () => {
+    const dir = tempDir()
+    const src = path.join(dir, 'DJI_0001.MP4')
+    fs.writeFileSync(src, 'x')
+    expect(
+      buildDestination({
+        src,
+        suffix: '',
+        outMode: 'source',
+        subdir: '',
+        protectOriginal: false
+      }).toLowerCase()
+    ).toBe(path.resolve(src).toLowerCase())
+  })
+
+  it('默认保护下子目录留空会拒绝，避免意外写到原片旁边', () => {
+    const dir = tempDir()
+    const src = path.join(dir, 'a.mp4')
+    fs.writeFileSync(src, 'x')
+    expect(() =>
+      buildDestination({ src, suffix: '', outMode: 'source', subdir: '' })
+    ).toThrow(/子目录/)
+  })
 })
 
 describe('体积预估与摘要', () => {
@@ -246,6 +270,8 @@ describe('体积预估与摘要', () => {
     const copy = estimateOutputMB(loud, normalizeParams({ encoder: 'libx265', audio: 'copy' }))
     const aac = estimateOutputMB(loud, normalizeParams({ encoder: 'libx265', audio: 'aac128' }))
     expect(aac).toBeLessThan(copy)
+    const muted = estimateOutputMB(loud, normalizeParams({ encoder: 'libx265', audio: 'none' }))
+    expect(muted).toBeLessThan(aac)
     const mute = { ...item, hasAudio: false, audioKbps: 0 }
     const muteCopy = estimateOutputMB(mute, normalizeParams({ encoder: 'libx265', audio: 'copy' }))
     const muteAac = estimateOutputMB(mute, normalizeParams({ encoder: 'libx265', audio: 'aac192' }))

@@ -252,7 +252,8 @@ export function buildCompressCommand(options: {
     if (probe.isHevc) cmd.push('-tag:v', 'hvc1')
   } else {
     cmd.push(...videoEncodeArgs(p, probe, tools))
-    if (p.audio === 'copy') cmd.push('-c:a', 'copy')
+    if (p.audio === 'none') cmd.push('-an')
+    else if (p.audio === 'copy') cmd.push('-c:a', 'copy')
     else if (p.audio === 'aac192') cmd.push('-c:a', 'aac', '-b:a', '192k')
     else cmd.push('-c:a', 'aac', '-b:a', '128k')
   }
