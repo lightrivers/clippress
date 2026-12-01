@@ -51,6 +51,20 @@ declare global {
 
 const api = window.clippress
 
+/**
+ * 启动耗时诊断（与主进程 startup-timing 配套）：只有设置了 CLIPPRESS_STARTUP_LOG
+ * 才输出，主进程会把这里的 console 行转发进同一个日志文件。
+ */
+const STARTUP_TIMING = api.startupTiming
+function logStartup(name: string, extra?: Record<string, unknown>): void {
+  if (!STARTUP_TIMING) return
+  console.log(
+    `[startup] ${JSON.stringify({ name, epoch: Date.now(), perf: Math.round(performance.now()), ...extra })}`
+  )
+}
+
+logStartup('renderer:module-load')
+
 function el<T extends HTMLElement>(id: string): T {
   const node = document.getElementById(id)
   if (!node) throw new Error(`missing element #${id}`)
@@ -365,19 +379,46 @@ function applyGpuInfo(gpu: GpuInfo | null, refresh = true): void {
   refreshSampling()
 }
 
+/** 从 `ffmpeg version 9.0-essentials_build-...` 里取一个短版本号，用于状态条。 */
+function shortFfmpegVersion(versionLine: string): string {
+  const matched = /ffmpeg version (\d+(?:\.\d+)*)/i.exec(versionLine || '')
+  return matched ? matched[1] : ''
+}
+
+/**
+ * 落地 ffmpeg 状态：窗口刚出来时是 pending 的初步状态（只做了文件存在检查），
+ * 后台探测完成后主进程会推送真实版本 / 10bit 信息，这里统一渲染。
+ */
 function setFfmpegStatus(status: FfmpegStatus): void {
+  // 启动瞬间存在竞态：IPC 推送的最终状态可能先到，随后 boot() 才把 startup 快照
+  // （pending）应用进来。迟到的初步状态不允许覆盖已经拿到的最终状态。
+  if (status.pending && state.ffmpeg && !state.ffmpeg.pending) return
   state.ffmpeg = status
   const pill = $.ffmpegStatus
-  pill.classList.toggle('is-ready', status.ready)
+  pill.classList.toggle('is-ready', status.ready && !status.pending)
   pill.classList.toggle('is-error', !status.ready)
+  pill.classList.toggle('is-detecting', status.pending)
   const text = pill.querySelector('.status-text') as HTMLSpanElement
-  if (!status.ready) text.textContent = '缺少 ffmpeg'
-  else if (!status.has10BitX265) text.textContent = 'ffmpeg 缺 10bit'
-  else text.textContent = status.source === 'bundled' ? '内置 ffmpeg · 10bit' : 'PATH ffmpeg · 10bit'
+  const version = shortFfmpegVersion(status.version)
+  if (status.pending) {
+    text.textContent = '检测 ffmpeg…'
+  } else if (!status.ready) {
+    text.textContent = '缺少 ffmpeg'
+  } else if (!status.has10BitX265) {
+    text.textContent = 'ffmpeg 缺 10bit'
+  } else if (status.source === 'bundled') {
+    text.textContent = version ? `内置 ffmpeg ${version} · 10bit` : '内置 ffmpeg · 10bit'
+  } else {
+    text.textContent = version ? `PATH ffmpeg ${version} · 10bit` : 'PATH ffmpeg · 10bit'
+  }
   pill.title = status.message
-  if (!status.ready) toast(status.message, 6500)
-  applyGpuInfo(status.gpu, false)
+  if (!status.ready && !status.pending) toast(status.message, 6500)
+  // 状态推送可能晚于显卡检测结果，别用 null 把已经拿到的显卡信息覆盖掉。
+  if (status.gpu) applyGpuInfo(status.gpu, false)
+  else renderGpuStatus()
   updateStartButtons()
+  // ffmpeg 就绪后才能开始抽样试压；状态从 pending 变 ready 时要补一次调度。
+  refreshSampling()
 }
 
 /* ------------------------------------------------------------------ */
@@ -690,7 +731,7 @@ async function runSampler(): Promise<void> {
   if (samplerBusy) return
   samplerBusy = true
   try {
-    while (!state.running && !state.recoveryRunning && state.ffmpeg?.ready) {
+    while (!state.running && !state.recoveryRunning && state.ffmpeg?.ready && !state.ffmpeg.pending) {
       const key = paramKey()
       const item = state.queue.find((entry) => needsSample(entry, key))
       if (!item) break
@@ -836,7 +877,12 @@ function renderCards(): void {
 function updateStartButtons(): void {
   const checked = state.queue.filter((item) => item.checked).length
   $.startBtn.disabled =
-    state.running || state.recoveryRunning || state.queue.length === 0 || checked === 0 || !state.ffmpeg?.ready
+    state.running ||
+    state.recoveryRunning ||
+    state.queue.length === 0 ||
+    checked === 0 ||
+    !state.ffmpeg?.ready ||
+    Boolean(state.ffmpeg?.pending)
   $.stopBtn.disabled = !state.running
   $.stopRecoverBtn.disabled = !state.recoveryRunning
   updateAccelControls()
@@ -1249,6 +1295,11 @@ async function openSourceModal(id: string): Promise<void> {
 
 async function startCompress(): Promise<void> {
   if (state.running || state.recoveryRunning || !state.ffmpeg?.ready) return
+  // 启动瞬间 ffmpeg 可能还在后台校验：按钮已禁用，但快捷键仍可能触发，这里再拦一道。
+  if (state.ffmpeg.pending) {
+    toast('正在检测 ffmpeg，请稍候再开始')
+    return
+  }
   const targets = state.queue.filter((item) => item.checked && !item.error)
   if (!targets.length) {
     toast('队列中没有勾选的文件')
@@ -1683,6 +1734,18 @@ function bindStaticEvents(): void {
 function bindIpcEvents(): void {
   api.onGpuDetected((gpu) => applyGpuInfo(gpu, true))
 
+  // 后台 ffmpeg 探测完成后主进程推送最终状态：状态条从「检测 ffmpeg…」更新为真实版本 / 10bit。
+  api.onFfmpegStatus((status) => {
+    setFfmpegStatus(status)
+    logStartup('renderer:ffmpeg-status', {
+      ready: status.ready,
+      pending: status.pending,
+      source: status.source,
+      has10Bit: status.has10BitX265,
+      text: $.ffmpegStatus.querySelector('.status-text')?.textContent ?? ''
+    })
+  })
+
   api.onCompressProgress((event) => {
     const item = state.queue.find((entry) => entry.id === event.itemId)
     if (item) {
@@ -1795,9 +1858,15 @@ async function boot(): Promise<void> {
   bindStaticEvents()
   bindIpcEvents()
   initHelpEngine()
+  logStartup('renderer:events-bound')
 
   try {
     const startup = await api.getStartupState()
+    logStartup('renderer:startup-state', {
+      ready: startup.ffmpeg.ready,
+      pending: startup.ffmpeg.pending,
+      source: startup.ffmpeg.source
+    })
     state.presets = startup.presets.map((preset) => ({
       ...preset,
       ...(STORY_META[preset.id] ?? {})
@@ -1826,6 +1895,8 @@ async function boot(): Promise<void> {
     renderCards()
     renderRecovery()
     if (startup.settings.customDir) $.customDir.value = startup.settings.customDir
+    logStartup('renderer:ready')
+    window.requestAnimationFrame(() => logStartup('renderer:first-frame'))
   } catch (err) {
     toast(`初始化失败：${(err as Error).message}`, 8000)
   }
