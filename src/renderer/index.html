@@ -243,7 +243,7 @@
 
       <!-- Tab 3 · 无损裁剪 -->
       <div class="view-panel" id="panel-trim">
-        <div class="trim-layout">
+        <div class="trim-layout" id="b-trim-layout">
           <!-- 左：复用压制队列卡片，单选一条 -->
           <aside class="atelier-zone trim-queue" id="b-trim-drop">
             <div class="zone-toolbar">
@@ -271,7 +271,27 @@
           </aside>
 
           <!-- 右：播放器 + 时间轴 + 设点 -->
-          <section class="atelier-zone trim-stage">
+          <section class="atelier-zone trim-stage" id="b-trim-stage">
+            <div class="trim-stage-empty" id="b-trim-stage-empty">
+              <div class="trim-empty-art" id="b-trim-empty-zone">
+                <div class="trim-empty-icon">
+                  <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6">
+                    <circle cx="6" cy="6" r="3" /><circle cx="6" cy="18" r="3" />
+                    <line x1="20" y1="4" x2="8.12" y2="15.88" />
+                    <line x1="14.47" y1="14.48" x2="20" y2="20" />
+                    <line x1="8.12" y1="8.12" x2="12" y2="12" />
+                  </svg>
+                </div>
+                <h3>拖入一条视频，开始无损裁剪</h3>
+                <p>支持 MP4 / MOV / M4V · 16:9 预览 · 只复制关键帧之间的片段，不重新编码<br />一次只剪一条，原片始终只读。</p>
+                <div class="trim-empty-actions">
+                  <button type="button" class="btn-forest" id="b-trim-empty-files">选择视频</button>
+                  <button type="button" class="btn-soft" id="b-trim-empty-folder">选择文件夹</button>
+                </div>
+                <span class="trim-empty-formats">也可以把文件或文件夹直接拖到这里</span>
+              </div>
+            </div>
+
             <div class="trim-player" id="b-trim-player">
               <video id="b-trim-video" preload="metadata" playsinline></video>
               <div class="trim-player-empty" id="b-trim-player-empty">
@@ -312,8 +332,10 @@
 
             <div class="trim-controls">
               <button type="button" class="btn-soft" id="b-trim-play">▶ 播放</button>
-              <button type="button" class="btn-soft btn-accent-soft" id="b-trim-in" data-tip="trim_set_in_out">设起点 I</button>
-              <button type="button" class="btn-soft btn-accent-soft" id="b-trim-out" data-tip="trim_set_in_out">设终点 O</button>
+              <span class="trim-ctrl-sep" aria-hidden="true"></span>
+              <button type="button" class="btn-soft btn-accent-soft" id="b-trim-in" data-tip="trim_set_in_out">设起点<kbd class="trim-kbd">I</kbd></button>
+              <button type="button" class="btn-soft btn-accent-soft" id="b-trim-out" data-tip="trim_set_in_out">设终点<kbd class="trim-kbd">O</kbd></button>
+              <span class="trim-ctrl-sep" aria-hidden="true"></span>
               <button type="button" class="btn-soft" id="b-trim-kf-prev" data-tip="trim_nudge">⇤ 上一关键帧</button>
               <button type="button" class="btn-soft" id="b-trim-kf-next" data-tip="trim_nudge">下一关键帧 ⇥</button>
             </div>
@@ -321,7 +343,6 @@
             <div class="trim-readouts">
               <div class="trim-readout"><span>当前位置</span><strong class="mono" id="b-trim-now">00:00.0</strong></div>
               <div class="trim-readout is-primary"><span>保留时长</span><strong class="mono" id="b-trim-slice-v">00:00.0</strong></div>
-              <div class="trim-readout"><span>裁掉</span><strong class="mono" id="b-trim-cut-v">0.0 秒</strong></div>
             </div>
 
             <div class="trim-meta-row">
@@ -334,8 +355,10 @@
 
             <div class="trim-outbar">
               <span class="trim-outdir-label tip-term" data-tip="trim_outdir">输出到<i class="tip-i">i</i></span>
-              <input type="text" class="w-ctl mono" id="b-trim-outdir" placeholder="留空使用 _裁剪" aria-label="输出目录，留空使用原片同级的 _裁剪 文件夹" />
-              <button type="button" class="btn-soft" id="b-trim-outdir-browse">浏览…</button>
+              <div class="trim-outfield">
+                <input type="text" class="mono" id="b-trim-outdir" placeholder="留空 = 原片旁 _裁剪" aria-label="输出目录，留空使用原片同级的 _裁剪 文件夹" />
+                <button type="button" class="trim-browse" id="b-trim-outdir-browse">浏览…</button>
+              </div>
             </div>
 
             <div class="trim-hint" id="b-trim-hint" title=""></div>
@@ -389,88 +412,116 @@
       <div class="drawer-tip-banner">带虚线的项目悬停可看说明；看不清的术语都收在提示里。</div>
       <div class="drawer-body">
         <div class="drawer-group" id="bw-box-q">
-          <div class="drawer-label">
-            <span class="tip-term" data-tip="crf">视频质量<i class="tip-i">i</i></span>
-            <span class="crf-value"><strong class="mono" id="bw-crf-num">28</strong><span id="bw-crf-hint">推荐</span></span>
-          </div>
-          <input type="range" id="bw-crf" min="15" max="36" step="1" style="accent-color: var(--accent)" />
-          <div class="range-ends"><span>更清晰 · 文件更大</span><span>更省空间 · 更糊</span></div>
-          <label class="inline-chk">
-            <input type="checkbox" id="bw-maxrate-en" />
-            <span class="tip-term" data-tip="maxrate">限制峰值码率 (Mbps)<i class="tip-i">i</i></span>
-          </label>
-          <input type="number" class="w-ctl" id="bw-maxrate" min="0.5" max="200" step="0.5" />
-        </div>
-
-        <div class="drawer-group" id="bw-box-encode">
-          <div class="drawer-label">
-            <span class="tip-term" data-tip="encoder">编码<i class="tip-i">i</i></span>
-            <button type="button" class="help-q" data-tip="gpu_encoder" title="显卡编码说明">?</button>
-          </div>
-          <select class="w-ctl" id="bw-encoder"></select>
-          <div class="drawer-subfield" id="bw-box-depth">
+          <div class="drawer-group-title">画质与编码</div>
+          <div class="drawer-field">
             <div class="drawer-label">
-              <span class="tip-term" data-tip="bit_depth">色深<i class="tip-i">i</i></span>
-              <button type="button" class="help-q" data-popover="why_10bit">?</button>
+              <span class="tip-term" data-tip="crf">视频质量<i class="tip-i">i</i></span>
+              <span class="crf-value"><strong class="mono" id="bw-crf-num">28</strong><span id="bw-crf-hint">推荐</span></span>
             </div>
-            <select class="w-ctl" id="bw-bitdepth"></select>
+            <input type="range" id="bw-crf" min="15" max="36" step="1" style="accent-color: var(--accent)" />
+            <div class="range-ends"><span>更清晰 · 文件更大</span><span>更省空间 · 更糊</span></div>
+            <div class="crf-live">
+              <div class="crf-live-bar"><div class="crf-live-fill" id="bw-crf-bar"></div></div>
+              <span id="bw-crf-live">约为原片的 38%</span>
+            </div>
           </div>
-          <div class="drawer-subfield" id="bw-box-speed">
-            <div class="drawer-label"><span class="tip-term" data-tip="speed">编码速度<i class="tip-i">i</i></span></div>
-            <select class="w-ctl" id="bw-speed"></select>
+          <div class="drawer-grid drawer-grid-3">
+            <div class="drawer-field">
+              <div class="drawer-label">
+                <span class="tip-term" data-tip="encoder">编码<i class="tip-i">i</i></span>
+                <button type="button" class="help-q" data-tip="gpu_encoder" title="显卡编码说明">?</button>
+              </div>
+              <select class="w-ctl" id="bw-encoder"></select>
+            </div>
+            <div class="drawer-field" id="bw-box-depth">
+              <div class="drawer-label">
+                <span class="tip-term" data-tip="bit_depth">色深<i class="tip-i">i</i></span>
+                <button type="button" class="help-q" data-popover="why_10bit">?</button>
+              </div>
+              <select class="w-ctl" id="bw-bitdepth"></select>
+            </div>
+            <div class="drawer-field" id="bw-box-speed">
+              <div class="drawer-label"><span class="tip-term" data-tip="speed">速度<i class="tip-i">i</i></span></div>
+              <select class="w-ctl" id="bw-speed"></select>
+            </div>
+          </div>
+          <div class="drawer-inline">
+            <label class="inline-chk">
+              <input type="checkbox" id="bw-maxrate-en" />
+              <span class="tip-term" data-tip="maxrate">限制峰值码率 (Mbps)<i class="tip-i">i</i></span>
+            </label>
+            <input type="number" class="w-ctl" id="bw-maxrate" min="0.5" max="200" step="0.5" style="max-width: 120px" />
           </div>
         </div>
 
         <div class="drawer-group" id="bw-box-motion">
-          <div class="drawer-label">
-            <span class="tip-term" data-tip="fps">画面<i class="tip-i">i</i></span>
-            <button type="button" class="help-q" data-popover="why_half_fps">?</button>
+          <div class="drawer-group-title">画面与音频</div>
+          <div class="drawer-grid drawer-grid-3">
+            <div class="drawer-field">
+              <label class="drawer-field-label" for="bw-fps">帧率</label>
+              <select class="w-ctl" id="bw-fps"></select>
+            </div>
+            <div class="drawer-field">
+              <label class="drawer-field-label" for="bw-res">分辨率</label>
+              <select class="w-ctl" id="bw-res"></select>
+            </div>
+            <div class="drawer-field" id="bw-box-audio">
+              <label class="drawer-field-label" for="bw-audio">音频</label>
+              <select class="w-ctl" id="bw-audio"></select>
+            </div>
           </div>
-          <label class="drawer-field-label" for="bw-fps">帧率</label>
-          <select class="w-ctl" id="bw-fps"></select>
-          <label class="drawer-field-label" for="bw-res">分辨率</label>
-          <select class="w-ctl" id="bw-res"></select>
-        </div>
-
-        <div class="drawer-group" id="bw-box-audio">
-          <div class="drawer-label"><span>音频</span></div>
-          <select class="w-ctl" id="bw-audio"></select>
         </div>
 
         <div class="drawer-group" id="bw-box-output">
-          <div class="drawer-label">
-            <span class="tip-term" data-tip="output_mode">输出<i class="tip-i">i</i></span>
+          <div class="drawer-group-title">输出</div>
+          <div class="drawer-grid drawer-grid-2">
+            <div class="drawer-field">
+              <label class="drawer-field-label" for="bw-outmode">输出位置</label>
+              <select class="w-ctl" id="bw-outmode">
+                <option value="source">源视频旁建子目录</option>
+                <option value="custom">统一输出到自定义文件夹</option>
+              </select>
+            </div>
+            <div class="drawer-field">
+              <label class="drawer-field-label" for="bw-subdir">子目录名</label>
+              <input type="text" class="w-ctl mono" id="bw-subdir" placeholder="如 _output" />
+            </div>
           </div>
-          <select class="w-ctl" id="bw-outmode">
-            <option value="source">源视频旁建子目录</option>
-            <option value="custom">统一输出到自定义文件夹</option>
-          </select>
           <div id="bw-custom-row" style="display: none; gap: 6px">
             <input type="text" class="w-ctl mono" id="bw-custom-dir" placeholder="选择统一输出文件夹" readonly />
             <button type="button" class="btn-soft" id="bw-custom-browse" style="justify-content: center">浏览…</button>
           </div>
-          <label class="drawer-field-label" for="bw-subdir">子目录名</label>
-          <input type="text" class="w-ctl mono" id="bw-subdir" placeholder="如 _output" />
-          <label class="drawer-field-label" for="bw-suffix">文件名后缀</label>
-          <input type="text" class="w-ctl mono" id="bw-suffix" placeholder="如 _REC，可留空" />
-          <label class="inline-chk">
-            <input type="checkbox" id="bw-protect" checked />
-            <span class="tip-term" data-tip="output_mode">禁止覆盖原文件<i class="tip-i">i</i></span>
-          </label>
+          <div class="drawer-grid drawer-grid-2">
+            <div class="drawer-field">
+              <label class="drawer-field-label" for="bw-suffix">文件名后缀</label>
+              <input type="text" class="w-ctl mono" id="bw-suffix" placeholder="如 _REC，可留空" />
+            </div>
+            <div class="drawer-field">
+              <span class="drawer-field-label">覆盖保护</span>
+              <label class="inline-chk">
+                <input type="checkbox" id="bw-protect" checked />
+                <span class="tip-term" data-tip="output_mode">禁止覆盖原文件<i class="tip-i">i</i></span>
+              </label>
+            </div>
+          </div>
           <div class="drawer-help" id="bw-output-help">同名输出会自动改名，不会覆盖原片。</div>
         </div>
 
         <div class="drawer-group">
-          <div class="drawer-label"><span>其他</span><button type="button" class="help-q" data-popover="why_anti_reencode">?</button></div>
-          <label class="inline-chk">
-            <input type="checkbox" id="bw-meta" />
-            <span class="tip-term" data-tip="preserve_meta">保留拍摄日期<i class="tip-i">i</i></span>
-          </label>
-          <label class="inline-chk">
-            <input type="checkbox" id="bw-anti" />
-            <span class="tip-term" data-tip="anti_reencode">防止二次压缩<i class="tip-i">i</i></span>
-          </label>
+          <div class="drawer-group-title">其他</div>
+          <div class="drawer-checks">
+            <label class="inline-chk">
+              <input type="checkbox" id="bw-meta" />
+              <span class="tip-term" data-tip="preserve_meta">保留拍摄日期<i class="tip-i">i</i></span>
+            </label>
+            <label class="inline-chk">
+              <input type="checkbox" id="bw-anti" />
+              <span class="tip-term" data-tip="anti_reencode">防止二次压缩<i class="tip-i">i</i></span>
+            </label>
+            <button type="button" class="help-q" data-popover="why_anti_reencode" title="为什么防止二次压缩">?</button>
+          </div>
         </div>
+        <div class="drawer-note">改完参数后，队列里的预估体积会自动重新试压；只有点「保存为预设」才会写回当前预设。</div>
       </div>
       <div class="drawer-foot">
         <button type="button" class="btn-soft" id="bw-save">保存为预设</button>

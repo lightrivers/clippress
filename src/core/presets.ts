@@ -11,8 +11,12 @@ import type { MediaProbe } from './probe'
 
 export const FALLBACK_HOST_SUBDIR = '_output'
 export const FALLBACK_SUFFIX = '_REC'
-/** presets.json 结构版本；v2 起微信预设改为「上限 1080p + 原帧率」。 */
-export const PRESET_FILE_VERSION = 2
+/**
+ * presets.json 结构版本：
+ * v2 起微信预设改为「上限 1080p + 原帧率」；
+ * v3 起微信预设视频质量从 CRF 23 调到 CRF 30。
+ */
+export const PRESET_FILE_VERSION = 3
 
 export const STORY_META: Record<
   string,
@@ -69,7 +73,7 @@ const ARCHIVE_PARAMS: CompressParams = {
 const WECHAT_PARAMS: CompressParams = {
   encoder: 'libx264',
   bit_depth: '8bit',
-  crf: 23,
+  crf: 30,
   maxrate_enabled: true,
   maxrate_mbps: 5,
   speed: 'medium',
@@ -195,12 +199,23 @@ export function loadPresetsFromFile(
         const name = String((entry as Preset).name || fallback.name)
         const params = normalizeParams(((entry as Preset).params ?? fallback.params) as CompressParams)
         // v1 的微信预设是原分辨率；v2 起固定上限 1080p（原帧率）。只迁移一次。
-        if (version < PRESET_FILE_VERSION && id === 'wechat' && params.resolution === 'source') {
+        if (version < 2 && id === 'wechat' && params.resolution === 'source') {
           params.resolution = '1080p'
           migrated = true
         }
         const gpuParamsRaw = (entry as Preset).gpu_params
         const gpu_params = gpuParamsRaw ? normalizeParams(gpuParamsRaw) : undefined
+        // v2 的微信预设视频质量是 CRF 23；v3 起调到 CRF 30。只迁移一次。
+        if (version < 3 && id === 'wechat') {
+          if (params.crf === 23) {
+            params.crf = 30
+            migrated = true
+          }
+          if (gpu_params?.crf === 23) {
+            gpu_params.crf = 30
+            migrated = true
+          }
+        }
         cleaned.push({
           id,
           name,
