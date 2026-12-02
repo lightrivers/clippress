@@ -89,14 +89,14 @@
 
         <div class="capsule-bar">
           <div class="capsule-left">
+            <strong class="cfg-name" id="b-cur-tag">当前配置</strong>
+            <span class="cfg-line" id="b-cfg-chips"></span>
+          </div>
+          <div class="capsule-right">
             <div class="accel-seg" id="b-accel-seg" role="group" aria-label="编码方式">
               <button type="button" id="b-accel-cpu" class="is-active" data-tip="accel_switch">CPU</button>
               <button type="button" id="b-accel-gpu" data-tip="accel_switch">显卡</button>
             </div>
-            <span class="capsule-tag" id="b-cur-tag">当前配置</span>
-            <div class="cfg-chips" id="b-cfg-chips"></div>
-          </div>
-          <div class="capsule-right">
             <button type="button" class="btn-soft" id="b-param-help" data-popover="param_notes" title="参数说明">参数说明</button>
             <button type="button" class="btn-soft btn-accent-soft" id="b-open-drawer" data-tip="inspector_toggle">高级参数</button>
           </div>
@@ -115,9 +115,8 @@
               <button type="button" class="btn-soft btn-danger-soft" id="b-clear-queue">清空列表</button>
               <span id="b-queue-count" class="count-note"></span>
             </div>
-            <div class="zone-right">
-              <button type="button" class="btn-soft" id="b-check-all">全选</button>
-              <button type="button" class="btn-soft" id="b-uncheck-all">全不选</button>
+            <div class="zone-right" id="b-queue-actions">
+              <button type="button" class="btn-soft check-all-btn" id="b-check-all" aria-pressed="false">全选</button>
             </div>
           </div>
 
@@ -244,16 +243,18 @@
       <!-- Tab 3 · 无损裁剪 -->
       <div class="view-panel" id="panel-trim">
         <div class="trim-layout" id="b-trim-layout">
-          <!-- 左：复用压制队列卡片，单选一条 -->
+          <!-- 左：文件列表 + 输出设置 -->
           <aside class="atelier-zone trim-queue" id="b-trim-drop">
-            <div class="zone-toolbar">
-              <div class="zone-left">
-                <button type="button" class="btn-soft" id="b-trim-add-files">+ 选择视频</button>
-                <button type="button" class="btn-soft" id="b-trim-add-folder">+ 文件夹</button>
-              </div>
+            <div class="trim-queue-head">
+              <span class="trim-queue-title">视频</span>
+              <span id="b-trim-count" class="trim-queue-count">0 条</span>
+            </div>
+            <div class="zone-toolbar trim-queue-toolbar">
+              <button type="button" class="btn-soft add-trigger trim-add-trigger" id="b-trim-add" aria-haspopup="menu" aria-expanded="false">
+                + 添加视频<svg class="add-caret" width="9" height="9" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M2 3.5 5 6.5 8 3.5"/></svg>
+              </button>
               <button type="button" class="btn-soft btn-danger-soft" id="b-trim-clear">清空</button>
             </div>
-            <span id="b-trim-count" class="count-note">单选一条 · 点卡片即载入播放器</span>
             <div class="warm-empty is-visible" id="b-trim-empty">
               <div class="warm-empty-illus">
                 <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
@@ -268,6 +269,20 @@
               <p>一次只剪一条：点卡片载入播放器，设好起点 / 终点就能无损裁剪。原片始终只读。</p>
             </div>
             <div class="card-queue is-hidden" id="b-trim-list"></div>
+            <div class="trim-outbar">
+              <div class="trim-outbar-head">
+                <span class="trim-outbar-label tip-term" data-tip="trim_outdir">输出到<i class="tip-i">i</i></span>
+                <button type="button" class="trim-browse" id="b-trim-outdir-browse">浏览…</button>
+              </div>
+              <input type="text" class="mono" id="b-trim-outdir" placeholder="留空 = 原片旁 _裁剪" aria-label="输出目录，留空使用原片同级的 _裁剪 文件夹" />
+              <div class="trim-outbar-foot">
+                <label class="inline-chk">
+                  <input type="checkbox" id="b-trim-restore" checked />
+                  <span class="tip-term" data-tip="trim_restore_date">恢复拍摄日期<i class="tip-i">i</i></span>
+                </label>
+                <span class="trim-format" id="b-trim-format">输出原画质</span>
+              </div>
+            </div>
           </aside>
 
           <!-- 右：播放器 + 时间轴 + 设点 -->
@@ -298,6 +313,17 @@
                 <span>选中左侧一条视频，画面会出现在这里</span>
               </div>
               <span class="trim-player-tag mono" id="b-trim-player-tag">—</span>
+            </div>
+
+            <div class="trim-readout-line">
+              <div class="trim-nowline">
+                <span class="trim-nowlabel">当前位置</span>
+                <strong class="mono" id="b-trim-now">00:00.0</strong>
+                <span class="trim-nowsep" aria-hidden="true">·</span>
+                <span class="trim-nowlabel">保留</span>
+                <strong class="mono" id="b-trim-slice-v">00:00.0</strong>
+              </div>
+              <span class="trim-hint" id="b-trim-hint" title=""></span>
             </div>
 
             <div class="trim-timeline">
@@ -331,37 +357,12 @@
             </div>
 
             <div class="trim-controls">
-              <button type="button" class="btn-soft" id="b-trim-play">▶ 播放</button>
-              <span class="trim-ctrl-sep" aria-hidden="true"></span>
-              <button type="button" class="btn-soft btn-accent-soft" id="b-trim-in" data-tip="trim_set_in_out">设起点<kbd class="trim-kbd">I</kbd></button>
-              <button type="button" class="btn-soft btn-accent-soft" id="b-trim-out" data-tip="trim_set_in_out">设终点<kbd class="trim-kbd">O</kbd></button>
-              <span class="trim-ctrl-sep" aria-hidden="true"></span>
-              <button type="button" class="btn-soft" id="b-trim-kf-prev" data-tip="trim_nudge">⇤ 上一关键帧</button>
-              <button type="button" class="btn-soft" id="b-trim-kf-next" data-tip="trim_nudge">下一关键帧 ⇥</button>
+              <button type="button" class="btn-soft trim-btn" id="b-trim-in" title="设起点（快捷键 I）">设起点</button>
+              <button type="button" class="btn-soft trim-btn" id="b-trim-kf-prev" title="上一关键帧（Shift + ←）">◀ 上一关键帧</button>
+              <button type="button" class="btn-solid trim-play-btn" id="b-trim-play" title="播放 / 暂停（空格）">▶ 播放</button>
+              <button type="button" class="btn-soft trim-btn" id="b-trim-kf-next" title="下一关键帧（Shift + →）">下一关键帧 ▶</button>
+              <button type="button" class="btn-soft trim-btn" id="b-trim-out" title="设终点（快捷键 O）">设终点</button>
             </div>
-
-            <div class="trim-readouts">
-              <div class="trim-readout"><span>当前位置</span><strong class="mono" id="b-trim-now">00:00.0</strong></div>
-              <div class="trim-readout is-primary"><span>保留时长</span><strong class="mono" id="b-trim-slice-v">00:00.0</strong></div>
-            </div>
-
-            <div class="trim-meta-row">
-              <span class="trim-format" id="b-trim-format">输出原画质 · 不重新编码</span>
-              <label class="inline-chk">
-                <input type="checkbox" id="b-trim-restore" checked />
-                <span class="tip-term" data-tip="trim_restore_date">恢复拍摄日期<i class="tip-i">i</i></span>
-              </label>
-            </div>
-
-            <div class="trim-outbar">
-              <span class="trim-outdir-label tip-term" data-tip="trim_outdir">输出到<i class="tip-i">i</i></span>
-              <div class="trim-outfield">
-                <input type="text" class="mono" id="b-trim-outdir" placeholder="留空 = 原片旁 _裁剪" aria-label="输出目录，留空使用原片同级的 _裁剪 文件夹" />
-                <button type="button" class="trim-browse" id="b-trim-outdir-browse">浏览…</button>
-              </div>
-            </div>
-
-            <div class="trim-hint" id="b-trim-hint" title=""></div>
 
             <div class="trim-done" id="b-trim-done">
               <div class="trim-done-text">
@@ -391,7 +392,6 @@
       <div class="dock-left" id="b-dock-tab3" style="display: none">
         <button type="button" class="btn-forest" id="b-trim-start" data-tip="trim_start">开始无损裁剪</button>
         <button type="button" class="btn-soft" id="b-trim-stop" disabled>停止</button>
-        <span class="dock-note">不重新编码 · 原片不会被修改</span>
       </div>
       <div class="dock-prog">
         <div class="dock-prog-top">
@@ -458,15 +458,15 @@
           <div class="drawer-group-title">画面与音频</div>
           <div class="drawer-grid drawer-grid-3">
             <div class="drawer-field">
-              <label class="drawer-field-label" for="bw-fps">帧率</label>
+              <div class="drawer-label"><label for="bw-fps">帧率</label></div>
               <select class="w-ctl" id="bw-fps"></select>
             </div>
             <div class="drawer-field">
-              <label class="drawer-field-label" for="bw-res">分辨率</label>
+              <div class="drawer-label"><label for="bw-res">分辨率</label></div>
               <select class="w-ctl" id="bw-res"></select>
             </div>
             <div class="drawer-field" id="bw-box-audio">
-              <label class="drawer-field-label" for="bw-audio">音频</label>
+              <div class="drawer-label"><label for="bw-audio">音频</label></div>
               <select class="w-ctl" id="bw-audio"></select>
             </div>
           </div>
@@ -476,14 +476,14 @@
           <div class="drawer-group-title">输出</div>
           <div class="drawer-grid drawer-grid-2">
             <div class="drawer-field">
-              <label class="drawer-field-label" for="bw-outmode">输出位置</label>
+              <div class="drawer-label"><label for="bw-outmode">输出位置</label></div>
               <select class="w-ctl" id="bw-outmode">
                 <option value="source">源视频旁建子目录</option>
                 <option value="custom">统一输出到自定义文件夹</option>
               </select>
             </div>
             <div class="drawer-field">
-              <label class="drawer-field-label" for="bw-subdir">子目录名</label>
+              <div class="drawer-label"><label for="bw-subdir">子目录名</label></div>
               <input type="text" class="w-ctl mono" id="bw-subdir" placeholder="如 _output" />
             </div>
           </div>
@@ -493,12 +493,12 @@
           </div>
           <div class="drawer-grid drawer-grid-2">
             <div class="drawer-field">
-              <label class="drawer-field-label" for="bw-suffix">文件名后缀</label>
+              <div class="drawer-label"><label for="bw-suffix">文件名后缀</label></div>
               <input type="text" class="w-ctl mono" id="bw-suffix" placeholder="如 _REC，可留空" />
             </div>
             <div class="drawer-field">
-              <span class="drawer-field-label">覆盖保护</span>
-              <label class="inline-chk">
+              <div class="drawer-label"><span>覆盖保护</span></div>
+              <label class="inline-chk drawer-chk-inline">
                 <input type="checkbox" id="bw-protect" checked />
                 <span class="tip-term" data-tip="output_mode">禁止覆盖原文件<i class="tip-i">i</i></span>
               </label>
@@ -611,6 +611,15 @@
         <span>选择视频文件…</span><span class="add-menu-hint">可多选</span>
       </button>
       <button type="button" class="add-menu-item" data-add="folder" role="menuitem">
+        <span>选择整个文件夹…</span><span class="add-menu-hint">按勾选扫描</span>
+      </button>
+    </div>
+
+    <div class="add-menu" id="b-trim-add-menu" role="menu" aria-label="添加视频">
+      <button type="button" class="add-menu-item" id="b-trim-add-files" role="menuitem">
+        <span>选择视频文件…</span><span class="add-menu-hint">可多选</span>
+      </button>
+      <button type="button" class="add-menu-item" id="b-trim-add-folder" role="menuitem">
         <span>选择整个文件夹…</span><span class="add-menu-hint">按勾选扫描</span>
       </button>
     </div>
