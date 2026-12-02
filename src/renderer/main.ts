@@ -338,12 +338,31 @@ function gpuAvailable(): boolean {
   return Boolean(state.gpu?.vendor)
 }
 
+const toastTimers = new WeakMap<HTMLElement, number>()
+
+function removeToast(node: HTMLElement): void {
+  window.clearTimeout(toastTimers.get(node))
+  toastTimers.delete(node)
+  node.remove()
+}
+
 function toast(message: string, timeout = 3000): void {
+  const wrap = $.particles
+  const pills = Array.from(wrap.querySelectorAll<HTMLElement>('.toast-pill'))
+  const same = pills.find((node) => node.textContent === message)
+  if (same) {
+    // 同文案合并：保留原节点，只重置倒计时
+    window.clearTimeout(toastTimers.get(same))
+    toastTimers.set(same, window.setTimeout(() => removeToast(same), timeout))
+    return
+  }
+  // 最多同时 2 条，超出时替换最早的一条
+  for (const node of pills.slice(0, Math.max(0, pills.length - 1))) removeToast(node)
   const node = document.createElement('div')
   node.className = 'toast-pill'
   node.textContent = message
-  $.particles.appendChild(node)
-  window.setTimeout(() => node.remove(), timeout)
+  wrap.appendChild(node)
+  toastTimers.set(node, window.setTimeout(() => removeToast(node), timeout))
 }
 
 function formatLocal(epochMs: number | null | undefined): string {

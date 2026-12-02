@@ -468,7 +468,8 @@ button.btn-soft.btn-danger-soft:hover:not(:disabled) {
   border: 1px solid var(--tone-line);
   font-size: 9.5px; font-weight: 700; font-style: normal;
   display: inline-grid; place-items: center; line-height: 1; flex-shrink: 0;
-  transition: all var(--dur-2) var(--ease);
+  transition: background var(--dur-2) var(--ease), border-color var(--dur-2) var(--ease),
+    color var(--dur-2) var(--ease), transform var(--dur-2) var(--ease);
 }
 .tip-term:hover {
   background: var(--tone-soft);
@@ -641,7 +642,8 @@ button.btn-soft.btn-danger-soft:hover:not(:disabled) {
 .accel-seg button {
   border: none; background: transparent; padding: 4px 11px; border-radius: var(--r-pill);
   font-size: 11.5px; font-weight: 500; color: var(--text-2);
-  transition: all var(--dur-2) var(--ease);
+  transition: background var(--dur-2) var(--ease), border-color var(--dur-2) var(--ease),
+    color var(--dur-2) var(--ease), transform var(--dur-2) var(--ease);
 }
 .accel-seg button.is-active {
   background: var(--tone-fill); color: var(--tone-ink); font-weight: 600;
@@ -739,7 +741,8 @@ button.btn-soft.btn-danger-soft:hover:not(:disabled) {
   background: var(--surface);
   display: grid; place-items: center;
   color: #fff; font-size: 11px; font-weight: 700;
-  transition: all var(--dur-2) var(--ease);
+  transition: background var(--dur-2) var(--ease), border-color var(--dur-2) var(--ease),
+    color var(--dur-2) var(--ease), transform var(--dur-2) var(--ease);
   flex-shrink: 0;
 }
 .warm-check.is-checked {
@@ -930,7 +933,8 @@ button.btn-soft.btn-danger-soft:hover:not(:disabled) {
   background: var(--surface-2); color: var(--text-2);
   font-size: 10.5px; font-weight: 700;
   display: inline-grid; place-items: center; padding: 0; flex-shrink: 0;
-  transition: all var(--dur-2) var(--ease);
+  transition: background var(--dur-2) var(--ease), border-color var(--dur-2) var(--ease),
+    color var(--dur-2) var(--ease), transform var(--dur-2) var(--ease);
 }
 .help-q:hover {
   border-color: var(--tone); color: var(--tone-text); background: var(--tone-soft);
@@ -1057,7 +1061,9 @@ button.btn-soft.is-mode-active:hover:not(:disabled) { background: #5A4898; color
   display: flex; align-items: center; justify-content: space-between; gap: 10px;
   width: 100%; padding: 10px 12px; border-radius: var(--r-sm);
   border: 1px solid var(--line); background: var(--surface);
-  text-align: left; transition: all var(--dur-2) var(--ease);
+  text-align: left;
+  transition: background var(--dur-2) var(--ease), border-color var(--dur-2) var(--ease),
+    color var(--dur-2) var(--ease), transform var(--dur-2) var(--ease);
 }
 .source-row:hover {
   border-color: var(--tone); background: var(--tone-soft);
@@ -1224,9 +1230,12 @@ button.btn-soft.is-mode-active:hover:not(:disabled) { background: #5A4898; color
 }
 .toast-pill {
   padding: 8px 14px; border-radius: var(--r-pill);
-  background: #26211D; color: #FAF7F0;
+  background: var(--glass-strong); color: var(--text);
   font-size: 12px;
-  box-shadow: 0 10px 26px -10px rgba(20, 15, 10, .45);
+  box-shadow: inset 0 0 0 1px var(--line-2), inset 0 1px 0 var(--glass-top-line),
+    0 10px 26px -10px rgba(20, 15, 10, .38);
+  -webkit-backdrop-filter: blur(var(--glass-blur-thin)) saturate(var(--glass-sat));
+  backdrop-filter: blur(var(--glass-blur-thin)) saturate(var(--glass-sat));
   animation: toast-in var(--dur-3) var(--ease-std) both;
 }
 @keyframes toast-in {
@@ -1845,10 +1854,14 @@ body.compact .trim-controls .btn-soft { padding: 4px 9px; font-size: 11px; }
    18. 动效偏好
    -------------------------------------------------------------------------- */
 @media (prefers-reduced-motion: reduce) {
+  /* 只关位移 / 形变 / 滚动平滑；颜色、背景、描边、透明度保留正常过渡，
+     让状态变化仍然看得懂（评审 #14） */
   *, *::before, *::after {
     animation-duration: .001ms !important;
     animation-iteration-count: 1 !important;
-    transition-duration: .001ms !important;
+    transition-property: background-color, border-color, color, opacity, box-shadow, fill, stroke !important;
+    transition-duration: var(--dur-2) !important;
+    transition-timing-function: var(--ease) !important;
     scroll-behavior: auto !important;
   }
 }
@@ -1872,14 +1885,24 @@ body.compact .trim-controls .btn-soft { padding: 4px 9px; font-size: 11px; }
 }
 #b-queue-actions.is-hidden { display: none; }
 
-/* 全选：状态按钮，选中态变深，再点取消 */
+/* 全选：状态按钮，选中态浅底 + 描边 + 勾，不与底部主按钮抢（评审 #13） */
 .check-all-btn { min-width: 66px; justify-content: center; }
 .check-all-btn.is-on {
-  background: var(--surface-inv); color: var(--canvas);
-  border-color: transparent; font-weight: 600;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, .18);
+  background: color-mix(in srgb, var(--text) 9%, var(--glass-thin));
+  color: var(--text);
+  font-weight: 600;
+  box-shadow: inset 0 0 0 1px var(--line-2), inset 0 1px 0 var(--glass-top-line);
 }
-.check-all-btn.is-on:hover:not(:disabled) { background: var(--surface-inv); color: var(--canvas); filter: brightness(1.06); }
+.check-all-btn.is-on::before {
+  content: "✓";
+  font-size: 11px; font-weight: 700; line-height: 1;
+  color: var(--text-2);
+}
+.check-all-btn.is-on:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--text) 12%, var(--glass-strong));
+  color: var(--text);
+  box-shadow: inset 0 0 0 1px var(--line-2), inset 0 1px 0 var(--glass-edge-hi);
+}
 
 /* ---- 裁剪页整体 ---- */
 body.tab-trim .window-main { padding: 12px 14px; }
