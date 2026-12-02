@@ -171,16 +171,18 @@
               <button type="button" class="btn-forest" id="b-a-run" style="padding: 5px 14px; font-size: 12px">开始恢复</button>
             </div>
           </div>
-            <div class="warm-empty recovery-empty is-visible" id="b-a-empty">
-              <div class="warm-empty-illus">
-                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
-                  <circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" />
+            <div class="warm-empty recovery-empty recovery-drop is-visible" id="b-a-empty">
+              <span class="recovery-drop-icon" aria-hidden="true">
+                <svg width="27" height="27" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M12 4v10" /><path d="m7 9 5 5 5-5" />
+                  <path d="M4 15.5v2.7A1.8 1.8 0 0 0 5.8 20h12.4a1.8 1.8 0 0 0 1.8-1.8v-2.7" />
                 </svg>
+              </span>
+              <div class="recovery-drop-copy">
+                <h3>把日期不对的成品拖到这里</h3>
+                <p>读视频内部时间直接同步，必要时才重新封装，原片不改。也可以点右上角「+ 添加成品」。</p>
               </div>
-              <div class="recovery-empty-text">
-                <h3>把日期不对的成品拖进来</h3>
-                <p>剪辑、压制后的成品可能丢失拍摄时间；能读视频内部时间就直接同步，必要时才重新封装，原片不改。</p>
-              </div>
+              <span class="recovery-drop-formats">支持 MP4 · MOV · M4V</span>
             </div>
           <div class="card-queue" id="b-a-list"></div>
         </div>
@@ -192,7 +194,14 @@
                 <strong>左侧：原片文件夹</strong>
                 <span class="layer-pill ok"><span class="tip-term" data-tip="readonly_badge" style="color: var(--green); border-bottom-color: rgba(31, 122, 84, 0.5)">只读<i class="tip-i">i</i></span></span>
               </div>
-              <div class="well-path mono" id="b-src-dir">把原片文件夹拖到这里，或点「浏览…」</div>
+              <div class="well-body">
+                <span class="well-icon" aria-hidden="true">
+                  <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M3 7.5A1.5 1.5 0 0 1 4.5 6h4l2 2.5h7A1.5 1.5 0 0 1 19 10v7.5a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 3 17.5z" />
+                  </svg>
+                </span>
+                <div class="well-path mono" id="b-src-dir">把原片文件夹拖到这里，或点「浏览…」</div>
+              </div>
               <div class="well-actions">
                 <button type="button" class="btn-soft" id="b-b-src-browse">浏览原片…</button>
                 <button type="button" class="btn-soft" id="b-b-src" data-tip="manual_source">手动指定原片</button>
@@ -204,7 +213,14 @@
                 <strong>右侧：成品文件夹</strong>
                 <span class="layer-pill mismatch">只改成品</span>
               </div>
-              <div class="well-path mono" id="b-out-dir">把成品文件夹拖到这里，或点「浏览…」</div>
+              <div class="well-body">
+                <span class="well-icon is-out" aria-hidden="true">
+                  <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M3 7.5A1.5 1.5 0 0 1 4.5 6h4l2 2.5h7A1.5 1.5 0 0 1 19 10v7.5a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 3 17.5z" />
+                  </svg>
+                </span>
+                <div class="well-path mono" id="b-out-dir">把成品文件夹拖到这里，或点「浏览…」</div>
+              </div>
               <div class="well-actions">
                 <button type="button" class="btn-soft" id="b-b-out-browse">浏览成品…</button>
                 <button type="button" class="btn-soft" id="b-b-date" data-tip="manual_date">手动指定日期</button>
@@ -272,15 +288,17 @@
             <div class="trim-outbar">
               <div class="trim-outbar-head">
                 <span class="trim-outbar-label tip-term" data-tip="trim_outdir">输出到<i class="tip-i">i</i></span>
-                <button type="button" class="trim-browse" id="b-trim-outdir-browse">浏览…</button>
               </div>
-              <input type="text" class="mono" id="b-trim-outdir" placeholder="留空 = 原片旁 _裁剪" aria-label="输出目录，留空使用原片同级的 _裁剪 文件夹" />
+              <div class="trim-outfield">
+                <input type="text" class="mono" id="b-trim-outdir" placeholder="选择输出文件夹…" aria-label="输出目录，留空使用原片同级的 _裁剪 文件夹" />
+                <button type="button" class="trim-browse" id="b-trim-outdir-browse">浏览</button>
+              </div>
+              <p class="trim-outbar-hint"><span class="hint-wide">留空 = 原片旁 _裁剪</span><span class="hint-narrow">留空 = _裁剪</span></p>
               <div class="trim-outbar-foot">
                 <label class="inline-chk">
                   <input type="checkbox" id="b-trim-restore" checked />
                   <span class="tip-term" data-tip="trim_restore_date">恢复拍摄日期<i class="tip-i">i</i></span>
                 </label>
-                <span class="trim-format" id="b-trim-format">输出原画质</span>
               </div>
             </div>
           </aside>
@@ -625,6 +643,7 @@
     </div>
 
     <div class="rk-tooltip" id="rk-global-tooltip" role="tooltip"></div>
+    <div class="trim-hover" id="b-trim-hover" role="tooltip"></div>
     <div class="rk-popover" id="rk-global-popover"></div>
     <div class="toast-wrap" id="b-toasts"></div>
   </div>

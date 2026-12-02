@@ -2099,3 +2099,229 @@ body.tab-trim .view-panel { gap: 0; }
   }
   .trim-play-btn { min-width: 92px; }
 }
+
+/* --------------------------------------------------------------------------
+   16. 1.2.5 · 恢复页大拖放区
+   -------------------------------------------------------------------------- */
+.recovery-drop {
+  flex: 0 0 auto; width: 100%; min-height: 200px;
+  flex-direction: column; align-items: center; justify-content: center;
+  text-align: center; gap: 10px; padding: 26px 24px;
+  border-radius: 16px;
+  border: 1.5px dashed var(--line-2);
+  background:
+    radial-gradient(120% 100% at 50% 0%, rgba(106, 88, 168, .07), transparent 62%),
+    linear-gradient(180deg, #FCFBF9, #F7F4EF);
+  transition: border-color var(--dur-2), background var(--dur-2), box-shadow var(--dur-2);
+}
+.recovery-drop.is-dragover,
+.recovery-zone.is-dragover .recovery-drop {
+  border-color: var(--tone);
+  background: #FBFAFE;
+  box-shadow: inset 0 0 0 2px var(--tone-soft);
+}
+.recovery-drop-icon {
+  width: 58px; height: 58px; border-radius: 18px;
+  display: grid; place-items: center;
+  background: var(--tone-soft); color: var(--tone-text);
+  box-shadow: inset 0 0 0 1px var(--tone-line);
+}
+.recovery-drop-copy { display: flex; flex-direction: column; gap: 4px; }
+.recovery-drop h3 { margin: 0; font-size: 16px; font-weight: 600; letter-spacing: .01em; }
+.recovery-drop p {
+  margin: 0; max-width: 520px;
+  font-size: 12.5px; color: var(--text-2); line-height: 1.6;
+}
+.recovery-drop-formats {
+  font-size: 10.5px; letter-spacing: .08em; color: var(--text-3);
+}
+/* 有列表时收成一条可继续拖入的窄带，列表自然撑开 */
+.recovery-zone:not(.is-empty) .recovery-drop {
+  min-height: 54px; flex-direction: row; justify-content: flex-start;
+  text-align: left; gap: 10px; padding: 8px 14px;
+  background: var(--surface-2);
+}
+.recovery-zone:not(.is-empty) .recovery-drop-icon { width: 34px; height: 34px; border-radius: 11px; }
+.recovery-zone:not(.is-empty) .recovery-drop-icon svg { width: 17px; height: 17px; }
+.recovery-zone:not(.is-empty) .recovery-drop h3 { font-size: 12.5px; font-weight: 500; color: var(--text-2); }
+.recovery-zone:not(.is-empty) .recovery-drop p,
+.recovery-zone:not(.is-empty) .recovery-drop-formats { display: none; }
+
+/* 双栏模式：两个落点加高，图标 + 路径居中 */
+.dual-box .well-paper {
+  min-height: 158px; padding: 12px 14px; border-radius: 16px; gap: 6px;
+}
+.well-body {
+  flex: 1 1 auto; min-height: 72px;
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 7px; text-align: center; min-width: 0;
+}
+.well-icon {
+  width: 42px; height: 42px; border-radius: 13px;
+  display: grid; place-items: center;
+  background: var(--green-soft); color: var(--green-text);
+  box-shadow: inset 0 0 0 1px rgba(63, 142, 92, .22);
+}
+.well-icon.is-out {
+  background: var(--tone-soft); color: var(--tone-text);
+  box-shadow: inset 0 0 0 1px var(--tone-line);
+}
+.dual-box .well-path { max-width: 100%; padding: 0; font-size: 11px; }
+.dual-box .well-actions { justify-content: center; margin-top: 0; }
+
+/* --------------------------------------------------------------------------
+   17. 1.2.5 · 裁剪页左栏素材卡片 / 输出卡片
+   -------------------------------------------------------------------------- */
+.trim-queue .card-queue { gap: 10px; }
+.trim-item {
+  display: flex; flex-direction: column; gap: 6px;
+  flex-shrink: 0; cursor: pointer;
+  -webkit-user-select: none; user-select: none;
+}
+.trim-item-poster {
+  position: relative; aspect-ratio: 16 / 9; overflow: hidden;
+  border-radius: 12px;
+  background: linear-gradient(150deg, #4A4062, #262032 82%);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .08), 0 3px 10px -6px rgba(38, 32, 50, .5);
+  outline: 2px solid transparent; outline-offset: 2px;
+  transition: transform var(--dur-2) var(--ease), box-shadow var(--dur-2), outline-color var(--dur-2);
+}
+.trim-item-poster::after {
+  content: ''; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
+  background: radial-gradient(90% 70% at 20% 0%, rgba(255, 255, 255, .10), transparent 55%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .16);
+}
+.trim-item:hover .trim-item-poster {
+  transform: translateY(-1px);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .14), 0 10px 20px -12px rgba(38, 32, 50, .72);
+}
+.trim-item.is-selected .trim-item-poster {
+  outline-color: var(--tone);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .16), 0 8px 18px -10px rgba(101, 82, 164, .6);
+}
+.trim-item-ratio {
+  position: absolute; top: 7px; left: 9px;
+  font-family: var(--font-mono); font-size: 9.5px; font-weight: 600;
+  letter-spacing: .05em; color: rgba(255, 255, 255, .66);
+}
+.trim-item-glyph {
+  position: absolute; inset: 0; display: grid; place-items: center;
+  color: rgba(255, 255, 255, .28);
+  transition: color var(--dur-2);
+}
+.trim-item.is-selected .trim-item-glyph, .trim-item:hover .trim-item-glyph { color: rgba(255, 255, 255, .44); }
+.trim-item-size, .trim-item-dur {
+  position: absolute; bottom: 6px; font-size: 10px; line-height: 1;
+  padding: 3px 5px; border-radius: 5px;
+  background: rgba(12, 9, 18, .55); color: #F3EEE7;
+  -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px);
+}
+.trim-item-size { left: 7px; font-weight: 500; }
+.trim-item-dur { right: 7px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.trim-item-check {
+  position: absolute; top: 6px; right: 6px; width: 18px; height: 18px; border-radius: 50%;
+  display: grid; place-items: center;
+  background: var(--tone-fill); color: #fff; font-size: 10px; font-weight: 700;
+  box-shadow: 0 2px 6px -2px rgba(101, 82, 164, .7), inset 0 0 0 1px rgba(255, 255, 255, .35);
+  opacity: 0; transform: scale(.7);
+  transition: opacity var(--dur-2), transform var(--dur-2) var(--ease);
+}
+.trim-item.is-selected .trim-item-check { opacity: 1; transform: none; }
+.trim-item-name {
+  padding: 0 2px; font-size: 12px; font-weight: 500; line-height: 1.35;
+  color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  transition: color var(--dur-2);
+}
+.trim-item:hover .trim-item-name { color: var(--text); }
+.trim-item.is-selected .trim-item-name { color: var(--tone-text); font-weight: 600; }
+.trim-item-progress { margin: 0 2px; }
+
+/* 素材卡片 hover 详情（全名 + 分辨率 / 帧率 / 编码 / 拍摄时间） */
+.trim-hover {
+  position: fixed; left: 0; top: 0; z-index: 80;
+  width: 272px; max-width: calc(100vw - 20px);
+  padding: 12px 14px; border-radius: 14px;
+  background: var(--surface); border: 1px solid var(--line);
+  box-shadow: var(--shadow-pop);
+  opacity: 0; transform: translateY(3px); pointer-events: none;
+  transition: opacity var(--dur-2) var(--ease), transform var(--dur-2) var(--ease);
+}
+.trim-hover.is-open { opacity: 1; transform: none; }
+.trim-hover-name {
+  margin-bottom: 8px; font-size: 12.5px; font-weight: 600; color: var(--text);
+  line-height: 1.4; word-break: break-all;
+}
+.trim-hover-grid {
+  display: grid; grid-template-columns: 46px 1fr; gap: 5px 10px; align-items: baseline;
+}
+.trim-hover-grid span { font-size: 11px; color: var(--text-3); }
+.trim-hover-grid b { font-size: 11.5px; font-weight: 500; color: var(--text-2); }
+
+/* 输出卡片：标签 + 一体化输入框 */
+.trim-outbar { padding: 11px; gap: 7px; border-radius: 14px; align-items: stretch; }
+.trim-outbar-head { justify-content: flex-start; }
+.trim-outbar-label {
+  font-size: 11px; font-weight: 600; letter-spacing: .05em; color: var(--text-3);
+}
+.trim-outfield {
+  display: flex; align-items: center; gap: 4px;
+  width: 100%; max-width: 100%; min-width: 0;
+  flex: 0 0 34px; height: 34px; padding: 0 4px 0 9px; border-radius: 9px;
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--line);
+  transition: box-shadow var(--dur-2), background var(--dur-2);
+}
+.trim-outfield:focus-within {
+  box-shadow: inset 0 0 0 1px var(--tone-line), 0 0 0 3px var(--tone-soft);
+}
+.trim-outfield input[type="text"] {
+  flex: 1 1 auto; min-width: 0; width: auto; height: 100%; padding: 0;
+  border: 0; border-radius: 0; background: transparent;
+  font-size: 11.5px; color: var(--text); outline: none; text-overflow: ellipsis;
+}
+.trim-outfield input[type="text"]:focus { border: 0; box-shadow: none; }
+.trim-outfield .trim-browse {
+  flex-shrink: 0; height: 26px; padding: 0 9px; border-radius: 7px;
+  background: var(--tone-soft); color: var(--tone-text);
+  font-size: 11px; font-weight: 600;
+}
+.trim-outfield .trim-browse:hover:not(:disabled) { background: var(--tone-fill); color: var(--tone-ink); }
+.trim-outbar-hint {
+  margin: -1px 1px 0; font-size: 10.5px; line-height: 1.45; color: var(--text-3);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.trim-outbar-hint .hint-narrow { display: none; }
+.trim-outbar-foot { justify-content: flex-start; flex-wrap: nowrap; }
+.trim-outbar-foot .inline-chk { font-size: 11.5px; color: var(--text-2); }
+
+@media (max-width: 960px) {
+  .trim-queue .card-queue { gap: 9px; }
+  .trim-item-poster { border-radius: 9px; outline-offset: 1.5px; }
+  .trim-item-name { font-size: 11px; }
+  .trim-item-size { display: none; }
+  .trim-item-dur { right: 5px; bottom: 5px; font-size: 9px; padding: 2px 4px; }
+  .trim-item-ratio { top: 5px; left: 6px; font-size: 8.5px; }
+  .trim-item-check { width: 16px; height: 16px; top: 5px; right: 5px; font-size: 9px; }
+  .trim-outbar { padding: 9px; }
+  .trim-outfield { flex: 0 0 31px; height: 31px; padding-left: 7px; }
+  .trim-outfield input[type="text"] { font-size: 11px; }
+  .trim-outfield .trim-browse { height: 23px; padding: 0 7px; font-size: 10.5px; }
+  .trim-outbar-hint .hint-wide { display: none; }
+  .trim-outbar-hint .hint-narrow { display: inline; }
+  .recovery-drop { min-height: 180px; padding: 20px 16px; }
+  .dual-box .well-paper { min-height: 138px; }
+  .well-body { min-height: 58px; }
+}
+
+/* 双栏模式下方说明：实底提示条，不再像第三个落点 */
+#b-b-empty {
+  border-style: solid; border-color: var(--line); background: var(--surface-2);
+  padding: 10px 14px; gap: 12px;
+}
+#b-b-empty .warm-empty-illus {
+  width: 30px; height: 30px; border-radius: 9px;
+  background: transparent; box-shadow: none; color: var(--text-3);
+}
+#b-b-empty .warm-empty-illus svg { width: 16px; height: 16px; }
+#b-b-empty h3 { font-size: 12.5px; }
+#b-b-empty p { font-size: 11.5px; }
