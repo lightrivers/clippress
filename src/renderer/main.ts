@@ -192,7 +192,7 @@ const $ = {
   trimKfNext: el<HTMLButtonElement>('b-trim-kf-next'),
   trimNow: el<HTMLElement>('b-trim-now'),
   trimSliceV: el<HTMLElement>('b-trim-slice-v'),
-  trimFormat: el<HTMLElement>('b-trim-format'),
+  trimHover: el<HTMLDivElement>('b-trim-hover'),
   trimRestore: el<HTMLInputElement>('b-trim-restore'),
   trimOutdir: el<HTMLInputElement>('b-trim-outdir'),
   trimAdd: el<HTMLButtonElement>('b-trim-add'),
@@ -1365,7 +1365,8 @@ function layerPill(label: string, stateValue: 'ok' | 'mismatch' | 'missing'): st
 function renderRecovery(): void {
   const aEmpty = state.modeA.length === 0
   const bEmpty = state.modeB.length === 0
-  $.aEmpty.classList.toggle('is-visible', aEmpty)
+  // 模式 A 的拖放区常驻：空态是大块落点，有列表时收成一条窄带，始终可以继续拖入
+  $.aEmpty.classList.add('is-visible')
   $.bEmpty.classList.toggle('is-visible', bEmpty)
   $.paneA.classList.toggle('is-empty', aEmpty)
   $.paneB.classList.toggle('is-empty', bEmpty)
@@ -1778,7 +1779,62 @@ function trimPercentOf(seconds: number): number {
   return Math.min(100, Math.max(0, (seconds / trim.duration) * 100))
 }
 
+/** 播放器上方那行角标用的画幅标签（16:9 / 9:16 …）。 */
+function trimAspectLabel(item: CompressItem): string {
+  if (!(item.width > 0 && item.height > 0)) return '视频'
+  const ratio = item.width / item.height
+  const common: Array<[number, string]> = [
+    [16 / 9, '16:9'],
+    [9 / 16, '9:16'],
+    [4 / 3, '4:3'],
+    [3 / 2, '3:2'],
+    [21 / 9, '21:9'],
+    [1, '1:1']
+  ]
+  const near = common.find(([value]) => Math.abs(ratio - value) < 0.03)
+  return near ? near[1] : `${item.width}:${item.height}`
+}
+
+let trimHoverTimer = 0
+let trimHoverId = ''
+
+function hideTrimHover(): void {
+  window.clearTimeout(trimHoverTimer)
+  trimHoverId = ''
+  $.trimHover.classList.remove('is-open')
+}
+
+/** 左栏卡片 hover：全名 + 分辨率 / 帧率 / 编码 / 拍摄时间等详细信息。 */
+function showTrimHover(card: HTMLElement, item: CompressItem): void {
+  window.clearTimeout(trimHoverTimer)
+  if (trimHoverId === item.id && $.trimHover.classList.contains('is-open')) return
+  trimHoverTimer = window.setTimeout(() => {
+    trimHoverId = item.id
+    const codec = item.isH264 ? 'H.264' : 'HEVC'
+    $.trimHover.innerHTML =
+      `<div class="trim-hover-name">${escapeHtml(item.name)}</div>` +
+      '<div class="trim-hover-grid">' +
+      `<span>分辨率</span><b class="mono">${item.width} × ${item.height}</b>` +
+      `<span>帧率</span><b class="mono">${Math.round(item.fps)} fps</b>` +
+      `<span>编码</span><b>${codec} · ${item.bitDepth}bit</b>` +
+      `<span>拍摄</span><b>${escapeHtml(formatLocal(item.shootDate))}</b>` +
+      `<span>大小</span><b class="mono">${formatMB(sizeMB(item.size))}</b>` +
+      `<span>时长</span><b class="mono">${formatTimecode(item.duration)}</b>` +
+      '</div>'
+    $.trimHover.classList.add('is-open')
+    const rect = card.getBoundingClientRect()
+    const width = $.trimHover.offsetWidth
+    const height = $.trimHover.offsetHeight
+    let left = rect.right + 12
+    if (left + width > window.innerWidth - 10) left = Math.max(10, rect.left - width - 12)
+    const top = Math.max(10, Math.min(rect.top - 4, window.innerHeight - height - 10))
+    $.trimHover.style.left = `${Math.round(left)}px`
+    $.trimHover.style.top = `${Math.round(top)}px`
+  }, 240)
+}
+
 function renderTrimList(): void {
+  hideTrimHover()
   const isEmpty = trim.queue.length === 0
   $.trimEmpty.classList.toggle('is-visible', isEmpty)
   $.trimList.classList.toggle('is-hidden', isEmpty)
@@ -1788,28 +1844,36 @@ function renderTrimList(): void {
         const selected = item.id === trim.selectedId
         const running = trim.running && selected
         const progress = running
-          ? `<div class="clip-progress"><div class="clip-progress-fill" data-trim-fill="${escapeHtml(item.id)}" style="width:${trim.percent}%"></div></div>`
+          ? `<div class="clip-progress trim-item-progress"><div class="clip-progress-fill" data-trim-fill="${escapeHtml(item.id)}" style="width:${trim.percent}%"></div></div>`
           : ''
         return (
-          `<div class="clip-card${selected ? ' is-ok' : ''}" data-trim-card="${escapeHtml(item.id)}">` +
-          '<div class="clip-main" style="grid-template-columns:18px 1fr">' +
-          `<span class="warm-check${selected ? ' is-checked' : ''}">${selected ? '✓' : ''}</span>` +
-          `<div style="min-width:0"><div class="clip-title">${escapeHtml(item.name)}</div>` +
-          `<div class="clip-meta"><span>${item.width}×${item.height}</span><span>${Math.round(item.fps)}fps</span>` +
-          `<span>${escapeHtml(item.codec || '—')} · ${item.bitDepth}bit</span>` +
-          `<span>${formatTimecode(item.duration)}</span><span>${formatMB(sizeMB(item.size))}</span></div></div>` +
+          `<div class="trim-item${selected ? ' is-selected' : ''}" data-trim-card="${escapeHtml(item.id)}">` +
+          '<div class="trim-item-poster">' +
+          `<span class="trim-item-ratio">${trimAspectLabel(item)}</span>` +
+          '<span class="trim-item-check" aria-hidden="true">✓</span>' +
+          '<span class="trim-item-glyph" aria-hidden="true">' +
+          '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M9.5 7.6v8.8l7-4.4z" /></svg>' +
+          '</span>' +
+          `<span class="trim-item-size">${formatMB(sizeMB(item.size))}</span>` +
+          `<span class="trim-item-dur mono">${formatTimecode(item.duration)}</span>` +
           '</div>' +
+          `<div class="trim-item-name" title="${escapeHtml(item.name)}">${escapeHtml(item.name)}</div>` +
           progress +
           '</div>'
         )
       })
       .join('')
     $.trimList.querySelectorAll<HTMLDivElement>('[data-trim-card]').forEach((card) => {
+      const item = trim.queue.find((entry) => entry.id === card.dataset.trimCard)
       card.addEventListener('click', () => {
         if (trim.running) return
         const id = card.dataset.trimCard ?? ''
         if (id && id !== trim.selectedId) void selectTrimItem(id)
       })
+      if (item) {
+        card.addEventListener('mouseenter', () => showTrimHover(card, item))
+        card.addEventListener('mouseleave', hideTrimHover)
+      }
     })
   }
   $.trimCount.textContent = isEmpty
@@ -1890,14 +1954,6 @@ function markKeyframeTicks(): void {
   })
 }
 
-/** 输出格式一句话：与引擎一致，mp4/mov/m4v 保持原扩展名，其余统一输出 mp4。 */
-function trimOutputLabel(): string {
-  const item = trimSelected()
-  const ext = (item?.path.match(/\.([a-z0-9]+)$/i)?.[1] || '').toLowerCase()
-  const out = ext === 'mov' || ext === 'm4v' ? ext.toUpperCase() : 'MP4'
-  return `输出 ${out} · 原画质`
-}
-
 function renderTrimStage(): void {
   const item = trimSelected()
   const hasItem = Boolean(item)
@@ -1916,7 +1972,6 @@ function renderTrimStage(): void {
         : '关键帧 —'
   $.trimTrack.title = item ? `${kfText} · 拖动起点 / 终点，松手对齐最近关键帧` : ''
   $.trimTrack.setAttribute('aria-valuemax', duration ? duration.toFixed(1) : '0')
-  $.trimFormat.textContent = trimOutputLabel()
   renderTrimTimeline()
   updateTrimPlayhead()
 
@@ -2506,6 +2561,8 @@ function bindTrimEvents(): void {
   })
 
   $.trimPlay.addEventListener('click', toggleTrimPlay)
+  $.trimList.addEventListener('scroll', hideTrimHover, { passive: true })
+  window.addEventListener('resize', hideTrimHover)
   $.trimIn.addEventListener('click', setTrimIn)
   $.trimOut.addEventListener('click', setTrimOut)
   $.trimKfPrev.addEventListener('click', () => jumpTrimKeyframe('prev'))

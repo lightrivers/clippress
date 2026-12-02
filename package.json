@@ -1,6 +1,6 @@
 {
   "name": "clippress",
-  "version": "1.2.4",
+  "version": "1.2.5",
   "description": "ClipPress · 轻压影匣 — 视频瘦身与拍摄日期修复",
   "main": "./out/main/index.js",
   "author": "lightrivers",
