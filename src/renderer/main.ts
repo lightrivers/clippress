@@ -28,7 +28,7 @@ import {
   formatDurationShort,
   isRiskItem,
   normalizeParams,
-  paramChips,
+  paramLine,
   presetChips,
   resolutionTag,
   wouldOverwriteSource
@@ -96,8 +96,8 @@ function el<T extends HTMLElement>(id: string): T {
 
 const $ = {
   presetCards: el<HTMLDivElement>('b-preset-cards'),
-  curTag: el<HTMLSpanElement>('b-cur-tag'),
-  cfgChips: el<HTMLDivElement>('b-cfg-chips'),
+  curTag: el<HTMLElement>('b-cur-tag'),
+  cfgChips: el<HTMLSpanElement>('b-cfg-chips'),
   compressDrop: el<HTMLDivElement>('b-compress-drop'),
   emptyState: el<HTMLDivElement>('b-empty-state'),
   addBtn: el<HTMLButtonElement>('b-add-btn'),
@@ -105,6 +105,8 @@ const $ = {
   addMenu: el<HTMLDivElement>('b-add-menu'),
   cardList: el<HTMLDivElement>('b-card-list'),
   queueCount: el<HTMLSpanElement>('b-queue-count'),
+  queueActions: el<HTMLDivElement>('b-queue-actions'),
+  checkAll: el<HTMLButtonElement>('b-check-all'),
   startBtn: el<HTMLButtonElement>('b-start-btn'),
   stopBtn: el<HTMLButtonElement>('b-stop-btn'),
   stopRecoverBtn: el<HTMLButtonElement>('b-stop-recover'),
@@ -193,6 +195,8 @@ const $ = {
   trimFormat: el<HTMLElement>('b-trim-format'),
   trimRestore: el<HTMLInputElement>('b-trim-restore'),
   trimOutdir: el<HTMLInputElement>('b-trim-outdir'),
+  trimAdd: el<HTMLButtonElement>('b-trim-add'),
+  trimAddMenu: el<HTMLDivElement>('b-trim-add-menu'),
   trimAddFiles: el<HTMLButtonElement>('b-trim-add-files'),
   trimAddFolder: el<HTMLButtonElement>('b-trim-add-folder'),
   trimClear: el<HTMLButtonElement>('b-trim-clear'),
@@ -580,8 +584,7 @@ function renderPresets(): void {
     })
     .join('')
   const cur = currentPreset()
-  const curGpu = gpuMode && cur && gpuCodecOfEncoder(presetParamsFor(cur).encoder)
-  $.curTag.textContent = `${cur?.shortName ?? '当前配置'}${curGpu ? ' · 显卡' : ''}`
+  $.curTag.textContent = cur?.shortName ?? '当前配置'
   $.presetCards.querySelectorAll<HTMLButtonElement>('[data-preset]').forEach((button) => {
     button.addEventListener('click', () => {
       if (state.running) return
@@ -621,13 +624,9 @@ function applyPreset(index: number): void {
 }
 
 function renderSummary(): void {
-  const gpuMode = state.accel === 'gpu' && gpuAvailable()
   const cur = currentPreset()
-  const curGpu = gpuMode && cur && gpuCodecOfEncoder(presetParamsFor(cur).encoder)
-  $.curTag.textContent = `${cur?.shortName ?? '当前配置'}${curGpu ? ' · 显卡' : ''}`
-  $.cfgChips.innerHTML = paramChips(state.params)
-    .map((chip) => `<span class="cfg-chip">${escapeHtml(chip)}</span>`)
-    .join('')
+  $.curTag.textContent = cur?.shortName ?? '当前配置'
+  $.cfgChips.textContent = paramLine(state.params)
 }
 
 function fillSelect(
@@ -705,6 +704,7 @@ function syncDrawer(): void {
   $.dstSubdir.value = state.outCfg.subdir
   $.dstSuffix.value = state.outCfg.suffix
   $.dstSubdir.disabled = state.outCfg.mode === 'custom'
+  refreshAllCSelects()
   updateCrfLive()
 }
 
@@ -759,6 +759,199 @@ function onDrawerEdit(): void {
 function setDrawer(open: boolean): void {
   $.drawer.classList.toggle('is-open', open)
   $.drawerMask.classList.toggle('is-open', open)
+  if (!open) closeCSelect()
+}
+
+/* ------------------------------------------------------------------ */
+/* 自定义下拉：原生 select 换成圆角触发器 + 玻璃浮层                    */
+/* ------------------------------------------------------------------ */
+
+interface CSelect {
+  select: HTMLSelectElement
+  root: HTMLDivElement
+  trigger: HTMLButtonElement
+  label: HTMLSpanElement
+  pop: HTMLDivElement
+  active: number
+}
+
+const cselects = new Map<HTMLSelectElement, CSelect>()
+let activeCSelect: CSelect | null = null
+
+function upgradeSelect(select: HTMLSelectElement): void {
+  if (cselects.has(select)) return
+  const root = document.createElement('div')
+  root.className = 'cselect'
+  select.parentNode?.insertBefore(root, select)
+  root.appendChild(select)
+  select.classList.add('cselect-native')
+  select.tabIndex = -1
+
+  const trigger = document.createElement('button')
+  trigger.type = 'button'
+  trigger.className = 'cselect-trigger'
+  trigger.setAttribute('aria-haspopup', 'listbox')
+  trigger.setAttribute('aria-expanded', 'false')
+  trigger.innerHTML =
+    '<span class="cselect-label"></span><svg class="cselect-chevron" width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M2 3.5 5 6.5 8 3.5"/></svg>'
+  root.appendChild(trigger)
+  const label = trigger.querySelector<HTMLSpanElement>('.cselect-label')!
+
+  const pop = document.createElement('div')
+  pop.className = 'cselect-pop'
+  pop.setAttribute('role', 'listbox')
+  pop.hidden = true
+  document.body.appendChild(pop)
+
+  const cs: CSelect = { select, root, trigger, label, pop, active: -1 }
+  cselects.set(select, cs)
+
+  const optionButtons = (): HTMLButtonElement[] =>
+    Array.from(pop.querySelectorAll<HTMLButtonElement>('.cselect-opt'))
+
+  const moveActive = (delta: number): void => {
+    const options = Array.from(select.options)
+    if (!options.length) return
+    let index = cs.active
+    for (let step = 0; step < options.length; step += 1) {
+      index = (index + delta + options.length) % options.length
+      if (!options[index]?.disabled) break
+    }
+    cs.active = index
+    optionButtons().forEach((button, i) => button.classList.toggle('is-active', i === index))
+    optionButtons()[index]?.scrollIntoView({ block: 'nearest' })
+  }
+
+  const commitActive = (): void => {
+    const option = select.options[cs.active]
+    if (!option || option.disabled) return
+    select.value = option.value
+    select.dispatchEvent(new Event('change', { bubbles: true }))
+    refreshCSelect(cs)
+    closeCSelect()
+    trigger.focus()
+  }
+
+  const renderOptions = (): void => {
+    pop.innerHTML = Array.from(select.options)
+      .map((option, index) => {
+        const selected = option.selected
+        return (
+          `<button type="button" class="cselect-opt${selected ? ' is-selected' : ''}${
+            index === cs.active ? ' is-active' : ''
+          }" data-index="${index}" role="option" aria-selected="${selected}"${
+            option.disabled ? ' disabled' : ''
+          }>` +
+          `<span class="cselect-opt-text">${escapeHtml(option.textContent ?? '')}</span>` +
+          '<svg class="cselect-check" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>' +
+          '</button>'
+        )
+      })
+      .join('')
+    optionButtons().forEach((button) => {
+      button.addEventListener('click', (event) => {
+        event.stopPropagation()
+        cs.active = Number(button.dataset.index)
+        commitActive()
+      })
+      button.addEventListener('pointermove', () => {
+        const index = Number(button.dataset.index)
+        if (index === cs.active) return
+        cs.active = index
+        optionButtons().forEach((node, i) => node.classList.toggle('is-active', i === index))
+      })
+    })
+  }
+
+  const open = (): void => {
+    if (select.disabled) return
+    if (activeCSelect && activeCSelect !== cs) closeCSelect()
+    cs.active = select.selectedIndex >= 0 ? select.selectedIndex : 0
+    renderOptions()
+    pop.hidden = false
+    pop.classList.add('is-open')
+    activeCSelect = cs
+    trigger.setAttribute('aria-expanded', 'true')
+    const rect = trigger.getBoundingClientRect()
+    const width = Math.min(300, Math.max(rect.width, 190))
+    pop.style.width = `${Math.round(width)}px`
+    pop.style.left = `${Math.round(Math.max(8, Math.min(window.innerWidth - width - 8, rect.left)))}px`
+    const height = pop.offsetHeight
+    const below = rect.bottom + 5
+    const top =
+      below + height > window.innerHeight - 8 ? Math.max(8, rect.top - height - 5) : below
+    pop.style.top = `${Math.round(top)}px`
+    optionButtons()[cs.active]?.scrollIntoView({ block: 'nearest' })
+  }
+
+  const csApi = { open, render: renderOptions, moveActive, commitActive }
+  csState.set(cs, csApi)
+
+  trigger.addEventListener('click', (event) => {
+    event.stopPropagation()
+    if (activeCSelect === cs) closeCSelect()
+    else open()
+  })
+  trigger.addEventListener('keydown', (event) => {
+    if (select.disabled) return
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault()
+      if (activeCSelect !== cs) open()
+      else moveActive(event.key === 'ArrowDown' ? 1 : -1)
+    } else if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault()
+      if (activeCSelect !== cs) open()
+      else commitActive()
+    } else if (event.key === 'Escape' && activeCSelect === cs) {
+      event.preventDefault()
+      closeCSelect()
+    } else if (event.key === 'Tab') {
+      closeCSelect()
+    }
+  })
+  select.addEventListener('change', () => refreshCSelect(cs))
+  refreshCSelect(cs)
+}
+
+interface CSelectApi {
+  open: () => void
+  render: () => void
+  moveActive: (delta: number) => void
+  commitActive: () => void
+}
+const csState = new Map<CSelect, CSelectApi>()
+
+function refreshCSelect(cs: CSelect): void {
+  const option = cs.select.options[cs.select.selectedIndex]
+  cs.label.textContent = option?.textContent ?? '—'
+  cs.trigger.disabled = cs.select.disabled
+  cs.root.classList.toggle('is-disabled', cs.select.disabled)
+  if (activeCSelect === cs) csState.get(cs)?.render()
+}
+
+function refreshAllCSelects(): void {
+  cselects.forEach((cs) => refreshCSelect(cs))
+}
+
+function closeCSelect(): void {
+  if (!activeCSelect) return
+  const cs = activeCSelect
+  activeCSelect = null
+  cs.pop.classList.remove('is-open')
+  cs.pop.hidden = true
+  cs.trigger.setAttribute('aria-expanded', 'false')
+}
+
+function initCustomSelects(): void {
+  document.querySelectorAll<HTMLSelectElement>('select.w-ctl').forEach(upgradeSelect)
+  document.addEventListener('pointerdown', (event) => {
+    if (!activeCSelect) return
+    const target = event.target as Node | null
+    if (target && (activeCSelect.pop.contains(target) || activeCSelect.trigger.contains(target))) return
+    closeCSelect()
+  })
+  window.addEventListener('resize', closeCSelect)
+  document.addEventListener('scroll', closeCSelect, true)
 }
 
 /* ------------------------------------------------------------------ */
@@ -1044,7 +1237,12 @@ function renderCards(): void {
     })
   }
 
-  $.queueCount.textContent = isEmpty ? '队列空' : `共 ${state.queue.length} 条，选中 ${checked} 条`
+  const allChecked = !isEmpty && state.queue.every((item) => item.checked)
+  $.queueCount.textContent = isEmpty ? '' : `共 ${state.queue.length} 条，选中 ${checked} 条`
+  $.queueActions.classList.toggle('is-hidden', isEmpty)
+  $.checkAll.classList.toggle('is-on', allChecked)
+  $.checkAll.setAttribute('aria-pressed', String(allChecked))
+  $.checkAll.textContent = allChecked ? '已全选' : '全选'
   updateCrfLive()
   updateStartButtons()
   if (state.tab === 'compress' && !state.running && !state.recoveryRunning && !trim.running) {
@@ -1615,8 +1813,8 @@ function renderTrimList(): void {
     })
   }
   $.trimCount.textContent = isEmpty
-    ? '单选一条 · 点卡片即载入播放器'
-    : `共 ${trim.queue.length} 条 · 已选 ${trim.selectedId ? 1 : 0} 条`
+    ? ''
+    : `共 ${trim.queue.length} 条${trim.selectedId ? ' · 已载入 1 条' : ''}`
 }
 
 /** 进度只改那一条卡片里的细进度条，不重绘整张列表。 */
@@ -1641,7 +1839,7 @@ function placeTrimTimeLabels(inRatio: number, outRatio: number): void {
     const pct = Math.max(0, Math.min(100, ratio))
     node.style.left = `${pct}%`
     let transform = 'translateX(-50%)'
-    if (tight) transform = isStart ? 'translateX(0)' : 'translateX(-100%)'
+    if (tight) transform = isStart ? 'translateX(2px)' : 'translateX(calc(-100% - 2px))'
     else if (pct < 6) transform = 'translateX(0)'
     else if (pct > 94) transform = 'translateX(-100%)'
     node.style.transform = transform
@@ -1697,7 +1895,7 @@ function trimOutputLabel(): string {
   const item = trimSelected()
   const ext = (item?.path.match(/\.([a-z0-9]+)$/i)?.[1] || '').toLowerCase()
   const out = ext === 'mov' || ext === 'm4v' ? ext.toUpperCase() : 'MP4'
-  return `输出 ${out} 原画质 · 不重新编码`
+  return `输出 ${out} · 原画质`
 }
 
 function renderTrimStage(): void {
@@ -1762,10 +1960,11 @@ function updateTrimControls(): void {
     : blocker || '开始无损裁剪（Ctrl/⌘ + Enter）'
   $.trimStop.title = trim.running ? '停止并清理临时文件' : '当前没有裁剪任务'
   // 裁剪进行中，队列与输出目录的操作一并锁住，避免「点了没反应」
-  ;[$.trimAddFiles, $.trimAddFolder, $.trimClear, $.trimOutdirBrowse].forEach((button) => {
+  ;[$.trimAdd, $.trimAddFiles, $.trimAddFolder, $.trimClear, $.trimOutdirBrowse].forEach((button) => {
     button.disabled = trim.running
     button.title = trim.running ? '正在裁剪，等这一条结束再操作' : ''
   })
+  if (trim.running) closeTrimAddMenu()
 
   let text = ''
   let tone: 'muted' | 'busy' | 'error' = 'muted'
@@ -2022,14 +2221,14 @@ function updateTrimDock(): void {
   const preview = trimPreview()
   if (trimSelected() && preview.ok) {
     $.runLabel.textContent = '就绪 · 可拖动起点 / 终点'
-    $.runStat.textContent = '不重新编码'
+    $.runStat.textContent = ''
     $.runBar.style.width = '0%'
     return
   }
   $.runLabel.textContent = trim.queue.length
     ? '选中左侧卡片，设好起点 / 终点后开始裁剪'
     : '等待拖入视频…'
-  $.runStat.textContent = '不重新编码'
+  $.runStat.textContent = ''
   $.runBar.style.width = '0%'
 }
 
@@ -2257,12 +2456,24 @@ function bindTrimTimeline(): void {
 }
 
 function bindTrimEvents(): void {
+  $.trimAdd.addEventListener('click', (event) => {
+    event.stopPropagation()
+    toggleTrimAddMenu()
+  })
   $.trimAddFiles.addEventListener('click', async () => {
+    closeTrimAddMenu()
     await addTrimPaths(await api.chooseFiles())
   })
   $.trimAddFolder.addEventListener('click', async () => {
+    closeTrimAddMenu()
     const dir = await api.chooseFolder()
     if (dir) await addTrimPaths([dir])
+  })
+  document.addEventListener('click', (event) => {
+    if (!$.trimAddMenu.classList.contains('is-open')) return
+    const target = event.target as Node | null
+    if (target && ($.trimAddMenu.contains(target) || $.trimAdd.contains(target))) return
+    closeTrimAddMenu()
   })
   el<HTMLButtonElement>('b-trim-empty-files').addEventListener('click', async () => {
     await addTrimPaths(await api.chooseFiles())
@@ -2620,6 +2831,32 @@ function toggleAddMenu(trigger: HTMLElement): void {
   else openAddMenu(trigger)
 }
 
+/* ------------------------- 裁剪页 添加视频 ▾ ------------------------- */
+
+function closeTrimAddMenu(): void {
+  $.trimAddMenu.classList.remove('is-open')
+  $.trimAdd.setAttribute('aria-expanded', 'false')
+}
+
+function openTrimAddMenu(): void {
+  if (trim.running) return
+  $.trimAddMenu.classList.add('is-open')
+  $.trimAdd.setAttribute('aria-expanded', 'true')
+  const rect = $.trimAdd.getBoundingClientRect()
+  const width = $.trimAddMenu.offsetWidth || 200
+  const height = $.trimAddMenu.offsetHeight || 84
+  const left = Math.max(10, Math.min(window.innerWidth - width - 10, rect.left))
+  const below = rect.bottom + 6
+  const top = below + height > window.innerHeight - 10 ? Math.max(10, rect.top - height - 6) : below
+  $.trimAddMenu.style.left = `${Math.round(left)}px`
+  $.trimAddMenu.style.top = `${Math.round(top)}px`
+}
+
+function toggleTrimAddMenu(): void {
+  if ($.trimAddMenu.classList.contains('is-open')) closeTrimAddMenu()
+  else openTrimAddMenu()
+}
+
 async function pickForAdd(kind: 'files' | 'folder'): Promise<void> {
   closeAddMenu()
   if (state.running) return
@@ -2638,6 +2875,8 @@ function bindStaticEvents(): void {
       const tab: UiState['tab'] =
         raw === 'recovery' ? 'recovery' : raw === 'trim' ? 'trim' : 'compress'
       state.tab = tab
+      document.body.classList.toggle('tab-trim', tab === 'trim')
+      closeTrimAddMenu()
       document.querySelectorAll<HTMLButtonElement>('[data-tab]').forEach((node) => {
         node.classList.toggle('is-active', node === button)
       })
@@ -2707,22 +2946,15 @@ function bindStaticEvents(): void {
     renderCards()
   })
   el<HTMLButtonElement>('b-check-all').addEventListener('click', () => {
-    if (state.running) return
+    if (state.running || !state.queue.length) return
+    const allChecked = state.queue.every((item) => item.checked)
     state.queue.forEach((item) => {
-      item.checked = true
+      item.checked = !allChecked
       item.userTouched = true
     })
     applyRisk()
     renderCards()
-    refreshSampling()
-  })
-  el<HTMLButtonElement>('b-uncheck-all').addEventListener('click', () => {
-    if (state.running) return
-    state.queue.forEach((item) => {
-      item.checked = false
-      item.userTouched = true
-    })
-    renderCards()
+    if (!allChecked) refreshSampling()
   })
 
   $.startBtn.addEventListener('click', () => void startCompress())
@@ -2975,6 +3207,8 @@ function bindStaticEvents(): void {
       setDrawer(false)
       setAppMenu(false)
       closeAddMenu()
+      closeTrimAddMenu()
+      closeCSelect()
       document.querySelectorAll<HTMLDivElement>('.modal-mask.is-open').forEach((mask) => mask.classList.remove('is-open'))
     } else if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
       event.preventDefault()
@@ -3197,6 +3431,7 @@ async function boot(): Promise<void> {
       '</ol></div>'
   ).join('')
 
+  initCustomSelects()
   bindStaticEvents()
   bindIpcEvents()
   initHelpEngine()

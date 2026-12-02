@@ -307,6 +307,21 @@ export function paramChips(params: CompressParams): string[] {
   return chips
 }
 
+/** 配置条的一行纯文本参数（不用芯片）：视频质量 / 帧率 / 分辨率 / 音频 / 编码。 */
+export function paramLine(params: CompressParams): string {
+  if (params.encoder === 'copy') return '无损直通 · 不重新编码 · 剥离封面与冗余流'
+  const codec: string =
+    params.encoder === 'libx265' || params.encoder === 'gpu_hevc' ? 'H.265' : 'H.264'
+  const res = params.resolution === 'source' ? '原分辨率' : `上限 ${params.resolution}`
+  const fps =
+    params.fps === 'source'
+      ? '原帧率'
+      : params.fps === 'half'
+        ? '帧率减半'
+        : `${params.fps} fps`
+  return `视频质量 CRF ${params.crf} · ${fps} · ${res} · ${audioLabel(params.audio)} · ${codec} ${params.bit_depth}`
+}
+
 /** 预设卡上的 3 个芯片：编码 / 分辨率·帧率 / 音频。 */
 export function presetChips(params: CompressParams): string[] {
   if (params.encoder === 'copy') return ['无损直通', '原分辨率 · 原帧率', '保留原声']
