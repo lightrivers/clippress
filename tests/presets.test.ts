@@ -59,11 +59,11 @@ describe('三档默认预设', () => {
     expect(DEFAULT_PRESETS[1].params.anti_reencode).toBe(false)
   })
 
-  it('微信预设是 x264 8bit CRF23 上限 1080p 原帧率 限速 5M AAC128', () => {
+  it('微信预设是 x264 8bit CRF30 上限 1080p 原帧率 限速 5M AAC128', () => {
     expect(DEFAULT_PRESETS[2].params).toMatchObject({
       encoder: 'libx264',
       bit_depth: '8bit',
-      crf: 23,
+      crf: 30,
       maxrate_enabled: true,
       maxrate_mbps: 5,
       resolution: '1080p',
@@ -94,6 +94,29 @@ describe('三档默认预设', () => {
     const second = loadPresetsFromFile(file)
     expect(second.repaired).toBe(false)
     expect(second.presets[2].params.resolution).toBe('source')
+  })
+
+  it('v2 的微信预设 CRF23 只迁移一次到 CRF30，用户之后改回 23 不会被再次覆盖', () => {
+    const dir = tempDir()
+    const file = path.join(dir, 'presets.json')
+    const legacy = JSON.parse(JSON.stringify(DEFAULT_PRESETS)) as typeof DEFAULT_PRESETS
+    legacy[2].params.crf = 23
+    fs.writeFileSync(file, JSON.stringify({ version: 2, presets: legacy }))
+    const first = loadPresetsFromFile(file)
+    expect(first.repaired).toBe(true)
+    expect(first.presets[2].params.crf).toBe(30)
+
+    savePresetsToFile(file, first.presets)
+    const saved = JSON.parse(fs.readFileSync(file, 'utf-8')) as {
+      version: number
+      presets: typeof DEFAULT_PRESETS
+    }
+    expect(saved.version).toBe(3)
+    saved.presets[2].params.crf = 23
+    fs.writeFileSync(file, JSON.stringify(saved))
+    const second = loadPresetsFromFile(file)
+    expect(second.repaired).toBe(false)
+    expect(second.presets[2].params.crf).toBe(23)
   })
 })
 

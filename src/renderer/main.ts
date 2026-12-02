@@ -49,7 +49,6 @@ import {
 import { formatThreeLayerPreview, parseSmartDateInput } from '../shared/smart-date'
 import {
   clampSeconds,
-  formatSpan,
   formatTimecode,
   keyframeErrorText,
   keyframeJumpTolerance,
@@ -163,6 +162,9 @@ const $ = {
   /* ---- 无损裁剪页 ---- */
   panelTrim: el<HTMLDivElement>('panel-trim'),
   dockTab3: el<HTMLDivElement>('b-dock-tab3'),
+  trimLayout: el<HTMLDivElement>('b-trim-layout'),
+  trimStage: el<HTMLElement>('b-trim-stage'),
+  trimStageEmpty: el<HTMLDivElement>('b-trim-stage-empty'),
   trimDrop: el<HTMLDivElement>('b-trim-drop'),
   trimEmpty: el<HTMLDivElement>('b-trim-empty'),
   trimList: el<HTMLDivElement>('b-trim-list'),
@@ -188,7 +190,6 @@ const $ = {
   trimKfNext: el<HTMLButtonElement>('b-trim-kf-next'),
   trimNow: el<HTMLElement>('b-trim-now'),
   trimSliceV: el<HTMLElement>('b-trim-slice-v'),
-  trimCutV: el<HTMLElement>('b-trim-cut-v'),
   trimFormat: el<HTMLElement>('b-trim-format'),
   trimRestore: el<HTMLInputElement>('b-trim-restore'),
   trimOutdir: el<HTMLInputElement>('b-trim-outdir'),
@@ -704,6 +705,7 @@ function syncDrawer(): void {
   $.dstSubdir.value = state.outCfg.subdir
   $.dstSuffix.value = state.outCfg.suffix
   $.dstSubdir.disabled = state.outCfg.mode === 'custom'
+  updateCrfLive()
 }
 
 function readDrawerParams(): CompressParams {
@@ -806,6 +808,46 @@ function formulaFor(item: CompressItem): number {
     },
     state.params
   )
+}
+
+/** 没有队列时按「常见 35 Mbps 原片」估算 CRF 档位对应的体积比例，给滑块一个直观反馈。 */
+function crfRatioEstimate(params: CompressParams): number {
+  if (params.encoder === 'copy') return 0.98
+  const is265 = params.encoder === 'libx265' || params.encoder === 'gpu_hevc'
+  const base = is265 ? 0.376 : 0.52
+  const refCrf = is265 ? 28 : 25
+  let ratio = base * Math.pow(is265 ? 0.885 : 0.895, params.crf - refCrf)
+  // 限速时按 35 Mbps 原片粗算上限，避免滑块写着 30% 实际被 5M 限速压到 14%
+  if (params.maxrate_enabled && params.maxrate_mbps > 0) {
+    ratio = Math.min(ratio, params.maxrate_mbps / 35)
+  }
+  return Math.min(1, Math.max(0.02, ratio))
+}
+
+/** 视频质量滑块旁边的实时体积反馈：有队列就按真实条目估，没有就按常见原片比例示意。 */
+function updateCrfLive(): void {
+  const bar = document.getElementById('bw-crf-bar') as HTMLDivElement | null
+  const label = document.getElementById('bw-crf-live') as HTMLSpanElement | null
+  if (!bar || !label) return
+  if (state.params.encoder === 'copy') {
+    bar.style.width = '98%'
+    label.textContent = '无损直通，体积基本不变'
+    return
+  }
+  const item = state.queue.find((entry) => entry.checked && !entry.error && entry.afterSize <= 0)
+  let ratio: number
+  if (item) {
+    ratio = formulaFor(item) / Math.max(0.1, sizeMB(item.size))
+    const saving = Math.max(0, Math.round((1 - ratio) * 100))
+    label.textContent = `≈ ${formulaFor(item).toFixed(1)} MB · 原 ${sizeMB(item.size).toFixed(
+      1
+    )} MB · 省 ${saving}%`
+  } else {
+    ratio = crfRatioEstimate(state.params)
+    const cap = state.params.maxrate_enabled ? `（受 ${state.params.maxrate_mbps}M 限速）` : ''
+    label.textContent = `约为原片的 ${Math.round(ratio * 100)}%${cap}`
+  }
+  bar.style.width = `${Math.min(100, Math.max(2, ratio * 100)).toFixed(1)}%`
 }
 
 function hasSample(item: CompressItem): boolean {
@@ -1003,6 +1045,7 @@ function renderCards(): void {
   }
 
   $.queueCount.textContent = isEmpty ? '队列空' : `共 ${state.queue.length} 条，选中 ${checked} 条`
+  updateCrfLive()
   updateStartButtons()
   if (state.tab === 'compress' && !state.running && !state.recoveryRunning && !trim.running) {
     if (!isEmpty && checked > 0) {
@@ -1632,8 +1675,21 @@ function renderTrimTimeline(): void {
   $.trimTimeOut.title = `终点 ${formatTimecode(trim.outSec)}`
   const slice = Math.max(0, trim.outSec - trim.inSec)
   $.trimSliceV.textContent = trim.duration > 0 ? formatTimecode(slice) : '—'
-  $.trimCutV.textContent =
-    trim.duration > 0 ? formatSpan(Math.max(0, trim.duration - slice)) : '—'
+  markKeyframeTicks()
+}
+
+/** 轨道上的关键帧刻度：起点 / 终点所在的关键帧常亮，拖动中的那一个高亮。 */
+function markKeyframeTicks(): void {
+  const activeSec = trim.drag ? (trim.drag.kind === 'in' ? trim.inSec : trim.outSec) : null
+  $.trimKfLayer.querySelectorAll<HTMLElement>('.trim-kf-tick').forEach((tick) => {
+    const time = Number(tick.dataset.time)
+    tick.classList.toggle('is-in', Math.abs(time - trim.inSec) < 0.002)
+    tick.classList.toggle('is-out', Math.abs(time - trim.outSec) < 0.002)
+    tick.classList.toggle(
+      'is-active',
+      activeSec != null && Math.abs(time - activeSec) < 0.002
+    )
+  })
 }
 
 /** 输出格式一句话：与引擎一致，mp4/mov/m4v 保持原扩展名，其余统一输出 mp4。 */
@@ -1648,6 +1704,10 @@ function renderTrimStage(): void {
   const item = trimSelected()
   const hasItem = Boolean(item)
   const duration = trim.duration > 0 ? trim.duration : 0
+  const blank = trim.queue.length === 0
+  $.trimLayout.classList.toggle('is-blank', blank)
+  $.trimStage.classList.toggle('is-blank', blank)
+  $.trimStageEmpty.classList.toggle('is-visible', blank)
 
   const kfText = trim.keyframesLoading
     ? '关键帧读取中…'
@@ -1666,7 +1726,7 @@ function renderTrimStage(): void {
   $.trimKfLayer.innerHTML = trim.keyframes
     .map((time) => {
       const ratio = trimPercentOf(time)
-      return `<span class="trim-kf-tick" style="left:${ratio}%"></span>`
+      return `<span class="trim-kf-tick" data-time="${time}" style="left:${ratio}%"></span>`
     })
     .join('')
 
@@ -1718,7 +1778,8 @@ function updateTrimControls(): void {
     )}%（点「停止」可中断，临时文件会自动清理）`
     tone = 'busy'
   } else if (dragging) {
-    text = '松手后自动对齐到最近的关键帧'
+    const snapped = trim.drag?.kind === 'in' ? trim.inSec : trim.outSec
+    text = `已吸附到关键帧 ${formatTimecode(snapped)}`
   } else if (blocker) {
     text = blocker
   } else if (trimSelected()) {
@@ -2125,11 +2186,15 @@ function bindTrimTimeline(): void {
     const apply = (clientX: number): void => {
       if (!rect || !(trim.duration > 0)) return
       const delta = ((clientX - startX) / Math.max(1, rect.width)) * trim.duration
-      const minGap = Math.min(0.1, trim.duration / 2)
-      let sec = startSec + delta
-      if (kind === 'in') sec = Math.min(sec, trim.outSec - minGap)
-      else sec = Math.max(sec, trim.inSec + minGap)
-      sec = Math.max(0, Math.min(trim.duration, Number(sec.toFixed(3))))
+      const raw = Math.max(0, Math.min(trim.duration, Number((startSec + delta).toFixed(3))))
+      // 拖动过程中直接吸附到关键帧：手柄、画面、读数始终是「会裁出来的位置」
+      let sec = raw
+      if (trim.keyframes.length) {
+        sec =
+          kind === 'in'
+            ? snapTrimStart(trim.keyframes, raw, trim.outSec, trim.duration)
+            : snapTrimEnd(trim.keyframes, raw, trim.inSec, trim.duration)
+      }
       if (kind === 'in') trim.inSec = sec
       else trim.outSec = sec
       trim.drag = { kind, rawSec: sec }
@@ -2175,24 +2240,13 @@ function bindTrimTimeline(): void {
       } catch {
         /* 指针已释放 */
       }
-      const before = kind === 'in' ? trim.inSec : trim.outSec
-      const snapped =
-        kind === 'in'
-          ? snapTrimStart(trim.keyframes, trim.inSec, trim.outSec, trim.duration)
-          : snapTrimEnd(trim.keyframes, trim.outSec, trim.inSec, trim.duration)
-      if (kind === 'in') trim.inSec = snapped
-      else trim.outSec = snapped
+      const snapped = kind === 'in' ? trim.inSec : trim.outSec
       trim.drag = null
       trim.error = ''
       hideTrimDone()
       seekTrim(snapped)
       renderTrimStage()
-      if (Math.abs(snapped - before) > 0.05) {
-        toast(
-          `${kind === 'in' ? '起点' : '终点'}已对齐到最近关键帧 ${formatTimecode(snapped)}`,
-          2000
-        )
-      }
+      toast(`${kind === 'in' ? '起点' : '终点'}已吸附关键帧 ${formatTimecode(snapped)}`, 1800)
     }
     handle.addEventListener('pointerup', finish)
     handle.addEventListener('pointercancel', finish)
@@ -2210,6 +2264,14 @@ function bindTrimEvents(): void {
     const dir = await api.chooseFolder()
     if (dir) await addTrimPaths([dir])
   })
+  el<HTMLButtonElement>('b-trim-empty-files').addEventListener('click', async () => {
+    await addTrimPaths(await api.chooseFiles())
+  })
+  el<HTMLButtonElement>('b-trim-empty-folder').addEventListener('click', async () => {
+    const dir = await api.chooseFolder()
+    if (dir) await addTrimPaths([dir])
+  })
+  bindDropzone(el<HTMLDivElement>('b-trim-empty-zone'), (paths) => void addTrimPaths(paths))
   $.trimClear.addEventListener('click', () => {
     if (trim.running) return
     trim.queue = []
@@ -2593,7 +2655,7 @@ function bindStaticEvents(): void {
         if (!state.recoveryRunning) {
           $.runLabel.textContent = trim.running
             ? '无损裁剪仍在后台进行，切回「无损裁剪」看进度'
-            : '点击「开始恢复」或「开始配对恢复」找回拍摄日期'
+            : '点击「开始恢复」或「开始原片恢复」找回拍摄日期'
           $.runStat.textContent = trim.running ? `${Math.round(trim.percent)}%` : '不重新编码'
         }
       } else if (tab === 'trim') {
