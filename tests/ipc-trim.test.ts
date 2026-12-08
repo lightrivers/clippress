@@ -31,12 +31,20 @@ vi.mock('../src/core/trim', async (importOriginal) => {
   return { ...actual, trimFile: vi.fn() }
 })
 
+vi.mock('../src/core/trim-frame', () => ({
+  exportVideoFrame: vi.fn(),
+  setVideoCover: vi.fn()
+}))
+
 import type { TrimResult } from '../src/core/trim'
 import { trimFile } from '../src/core/trim'
+import { exportVideoFrame, setVideoCover } from '../src/core/trim-frame'
 import { registerIpc } from '../src/main/ipc'
 import { IPC } from '../src/shared/ipc'
 
 const mockedTrimFile = vi.mocked(trimFile)
+const mockedExportFrame = vi.mocked(exportVideoFrame)
+const mockedSetCover = vi.mocked(setVideoCover)
 
 const tempDirs: string[] = []
 function tempDir(): string {
@@ -246,5 +254,98 @@ describe('裁剪 IPC 通道', () => {
       keyframes: [],
       error: expect.stringContaining('文件不存在')
     } as unknown as Record<string, unknown>)
+  })
+
+  /* ---- 1.2.8：导出当前帧 / 设封面 ---- */
+
+  it('注册 trim:exportFrame / trim:setCover 两个新通道', () => {
+    expect(IPC.exportTrimFrame).toBe('trim:exportFrame')
+    expect(IPC.setTrimCover).toBe('trim:setCover')
+    expect(handlers.has(IPC.exportTrimFrame)).toBe(true)
+    expect(handlers.has(IPC.setTrimCover)).toBe(true)
+  })
+
+  it('导出当前帧：参数不合法时直接给中文错误，不调用引擎', async () => {
+    expect(await invoke(IPC.exportTrimFrame, null)).toMatchObject({
+      ok: false,
+      format: 'jpg',
+      error: '导出参数不合法'
+    })
+    expect(await invoke(IPC.exportTrimFrame, { src: '  ', timeSec: 1, format: 'jpg' })).toEqual({
+      ok: false,
+      format: 'jpg',
+      error: '没有指定要导出的视频'
+    })
+    expect(
+      await invoke(IPC.exportTrimFrame, { src: 'a.mp4', timeSec: Number.NaN, format: 'png' })
+    ).toEqual({ ok: false, format: 'png', error: '当前时间点不合法' })
+    expect(mockedExportFrame).not.toHaveBeenCalled()
+  })
+
+  it('导出当前帧：合法参数转成引擎入参（inputPath/tools），结果原样返回', async () => {
+    const dir = tempDir()
+    const src = path.join(dir, 'a.mp4')
+    fs.writeFileSync(src, 'x')
+    mockedExportFrame.mockResolvedValue({
+      ok: true,
+      outputPath: path.join(dir, '_裁剪', 'a_00m01s.jpg'),
+      format: 'jpg',
+      width: 1920,
+      height: 1080,
+      sizeBytes: 1234
+    })
+    const result = await invoke(IPC.exportTrimFrame, {
+      src,
+      timeSec: 1.5,
+      format: 'jpg',
+      outDir: dir,
+      customBaseName: '晨跑'
+    })
+    expect(result).toMatchObject({ ok: true, format: 'jpg', width: 1920, sizeBytes: 1234 })
+    const passed = mockedExportFrame.mock.calls[0][0]
+    expect(passed.inputPath).toBe(src)
+    expect(passed.timeSec).toBe(1.5)
+    expect(passed.format).toBe('jpg')
+    expect(passed.outDir).toBe(dir)
+    expect(passed.customBaseName).toBe('晨跑')
+    expect(passed.tools).toEqual({ ffmpeg: 'ffmpeg-bin', ffprobe: 'ffprobe-bin' })
+  })
+
+  it('设封面：非法参数不落地，合法参数带上日期恢复钩子', async () => {
+    expect(await invoke(IPC.setTrimCover, null)).toEqual({ ok: false, error: '封面参数不合法' })
+    expect(await invoke(IPC.setTrimCover, { src: '', coverTimeSec: 1 })).toEqual({
+      ok: false,
+      error: '没有指定要设封面的视频'
+    })
+    expect(
+      await invoke(IPC.setTrimCover, { src: 'a.mp4', coverTimeSec: Number.NaN })
+    ).toEqual({ ok: false, error: '封面时间点不合法' })
+    expect(mockedSetCover).not.toHaveBeenCalled()
+
+    const dir = tempDir()
+    const src = path.join(dir, 'a.mp4')
+    fs.writeFileSync(src, 'x')
+    mockedSetCover.mockResolvedValue({
+      ok: true,
+      outputPath: path.join(dir, '_裁剪', 'a_封面.mp4'),
+      dateRestored: true
+    })
+    const result = await invoke(IPC.setTrimCover, {
+      src,
+      coverTimeSec: 12.5,
+      outDir: dir,
+      customBaseName: '封面帧',
+      restoreDate: true
+    })
+    expect(result).toMatchObject({ ok: true, dateRestored: true })
+    const passed = mockedSetCover.mock.calls[0][0]
+    expect(passed.inputPath).toBe(src)
+    expect(passed.coverTimeSec).toBe(12.5)
+    expect(passed.customBaseName).toBe('封面帧')
+    expect(passed.restoreDate).toBe(true)
+    // 1.2.9 向后兼容：没传 inPlace 时仍是「仅设封面并另存」
+    expect(passed.inPlace).toBe(false)
+    // 日期恢复钩子由主进程注入（带 fileTimes），封面重封装才不会丢系统时间同步
+    expect(passed.dateRestore).toBeTruthy()
   })
 })

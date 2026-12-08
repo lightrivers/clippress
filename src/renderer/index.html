@@ -294,6 +294,16 @@
                 <button type="button" class="trim-browse" id="b-trim-outdir-browse">浏览</button>
               </div>
               <p class="trim-outbar-hint"><span class="hint-wide">留空 = 原片旁 _裁剪</span><span class="hint-narrow">留空 = _裁剪</span></p>
+              <div class="trim-namebox">
+                <div class="trim-namebox-head">
+                  <span class="trim-outbar-label">输出文件名</span>
+                  <button type="button" class="trim-date-chip mono" id="b-trim-name-date" title="填入拍摄日期前缀" aria-label="填入拍摄日期前缀">+ <span id="b-trim-name-date-text">20261128_</span></button>
+                </div>
+                <div class="trim-namefield">
+                  <input type="text" class="mono" id="b-trim-outname" placeholder="留空 = 原名_裁剪" aria-label="自定义输出文件名，不用写扩展名" autocomplete="off" spellcheck="false" />
+                  <span class="trim-ext-badge mono" id="b-trim-ext-badge">.mp4</span>
+                </div>
+              </div>
               <div class="trim-outbar-foot">
                 <label class="inline-chk">
                   <input type="checkbox" id="b-trim-restore" checked />
@@ -382,12 +392,31 @@
               <button type="button" class="btn-soft trim-btn" id="b-trim-out" title="设终点（快捷键 O）">设终点</button>
             </div>
 
+            <div class="trim-frame-bar" id="b-trim-frame-bar">
+              <div class="trim-frame-group">
+                <button type="button" class="btn-soft trim-frame-btn" id="b-trim-export-frame" title="把播放器当前画面导出为图片（原画质）">导出当前帧</button>
+                <div class="trim-fmt-seg" id="b-trim-frame-fmt" role="group" aria-label="导出图片格式">
+                  <button type="button" class="is-active" data-fmt="jpg" aria-pressed="true" title="JPG · 高质量有损，体积小">JPG</button>
+                  <button type="button" data-fmt="png" aria-pressed="false" title="PNG · 无损，体积大">PNG</button>
+                </div>
+              </div>
+              <span class="trim-frame-sep" aria-hidden="true"></span>
+              <div class="trim-frame-group">
+                <button type="button" class="btn-soft trim-frame-btn trim-cover-btn" id="b-trim-mark-cover" title="把当前帧标记为这次裁剪的封面">
+                  <span id="b-trim-mark-cover-text">标记为裁剪封面</span>
+                  <span class="trim-cover-clear" id="b-trim-cover-clear" role="button" tabindex="0" aria-label="取消封面标记" title="取消封面标记">×</span>
+                </button>
+                <button type="button" class="btn-soft trim-frame-btn" id="b-trim-set-cover" title="将当前画面无损写入当前视频封面并原地保存，不改名、保留拍摄日期">设为原视频封面</button>
+              </div>
+            </div>
+
             <div class="trim-done" id="b-trim-done">
               <div class="trim-done-text">
                 <div class="trim-done-line"><span id="b-trim-done-label">✓ 已完成：</span><strong class="mono" id="b-trim-done-path"></strong><span id="b-trim-done-meta"></span></div>
                 <div class="trim-done-dir mono" id="b-trim-done-dir"></div>
               </div>
               <button type="button" class="btn-soft btn-accent-soft" id="b-trim-open-folder">打开输出文件夹</button>
+              <button type="button" class="trim-done-close" id="b-trim-done-close" aria-label="收起完成提示" title="收起">×</button>
             </div>
           </section>
         </div>

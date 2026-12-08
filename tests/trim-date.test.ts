@@ -110,4 +110,40 @@ describe('裁剪后的模式 A 日期恢复适配器', () => {
       error: '系统时间同步失败'
     })
   })
+
+  it('syncSystemTime 只同步文件时间：不分析、不重封装（带封面成品收尾用）', async () => {
+    const syncFileTimes = vi.fn(async () => ({
+      ok: true,
+      creationOk: true,
+      modifyOk: true,
+      error: '',
+      ctime: null,
+      mtime: null
+    }))
+    const restore = modeADateRestore({ fileTimes: { syncFileTimes } as never })
+    const synced = await restore.syncSystemTime?.('D:\\out\\clip_封面.mp4', 1764137437000)
+    expect(synced).toEqual({ ok: true, error: '' })
+    expect(syncFileTimes).toHaveBeenCalledWith('D:\\out\\clip_封面.mp4', 1764137437000)
+    expect(mockedAnalyze).not.toHaveBeenCalled()
+    expect(mockedRecover).not.toHaveBeenCalled()
+  })
+
+  it('syncSystemTime 失败时把原因带回去', async () => {
+    const restore = modeADateRestore({
+      fileTimes: {
+        syncFileTimes: async () => ({
+          ok: false,
+          creationOk: false,
+          modifyOk: true,
+          error: '创建时间写入失败',
+          ctime: null,
+          mtime: null
+        })
+      } as never
+    })
+    await expect(restore.syncSystemTime?.('a.mp4', 1)).resolves.toEqual({
+      ok: false,
+      error: '系统时间同步失败：创建时间写入失败'
+    })
+  })
 })

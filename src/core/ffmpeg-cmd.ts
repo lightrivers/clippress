@@ -368,3 +368,185 @@ export function buildTrimCommand(options: {
   cmd.push('-progress', 'pipe:1', '-nostats', options.tempOut)
   return cmd
 }
+
+/* --------------------------------------------------------------------------
+   1.2.8 · 导出当前帧 / 内嵌封面（attached_pic）
+   -------------------------------------------------------------------------- */
+
+/** 容器内嵌封面只支持这三种（ffmpeg 把它们当 ISO-BMFF 处理）。 */
+export const COVER_CONTAINER_EXTS = ['.mp4', '.mov', '.m4v'] as const
+
+export function isCoverContainer(filePath: string): boolean {
+  return (COVER_CONTAINER_EXTS as readonly string[]).includes(
+    path.extname(filePath).toLowerCase()
+  )
+}
+
+/**
+ * 抽帧时间点钳位：负值归零；已知片长时退到「片尾前 0.05 秒」。
+ * 片尾那一帧如果正好落在最后一帧之后，ffmpeg 会输出空文件，所以留一点余量。
+ */
+export function clampFrameTimeSec(timeSec: number, durationSec: number): number {
+  if (!Number.isFinite(timeSec)) return 0
+  const lower = Math.max(0, timeSec)
+  if (!(Number.isFinite(durationSec) && durationSec > 0)) {
+    return Number(lower.toFixed(3))
+  }
+  return Number(Math.min(lower, Math.max(0, durationSec - 0.05)).toFixed(3))
+}
+
+/**
+ * 导出当前帧：`-ss` 放输入端（快速定位），`-frames:v 1 -update 1` 只写一帧。
+ *
+ * 两个像素格式兜底：
+ * - JPG 用 `format=yuvj420p`：源常是 10bit `yuv420p10le`，mjpeg 编码器不接受，
+ *   先转成 JPEG 标准要求的 full-range yuvj420p 才能稳定出高质量图；
+ * - PNG 用 `format=rgb24`：无损、兼容 10bit 源（PNG 本身不能存 yuv420p10）。
+ * 不写 `-noautorotate`，让 ffmpeg 默认按旋转矩阵把竖拍画面转正。
+ */
+export function buildExportFrameArgs(options: {
+  inputPath: string
+  outPath: string
+  /** 已钳位的时间点（秒） */
+  timeSec: number
+  format: 'jpg' | 'png'
+  tools?: ToolPaths
+}): string[] {
+  const tools = options.tools ?? DEFAULT_TOOLS
+  if (!Number.isFinite(options.timeSec)) throw new Error('时间点必须是数字')
+  const cmd = [
+    tools.ffmpeg,
+    '-hide_banner',
+    '-loglevel',
+    'error',
+    '-nostdin',
+    '-y',
+    '-ss',
+    formatSecondsArg(Math.max(0, options.timeSec)),
+    '-i',
+    options.inputPath,
+    '-frames:v',
+    '1',
+    '-update',
+    '1'
+  ]
+  if (options.format === 'png') cmd.push('-vf', 'format=rgb24', '-compression_level', '3')
+  else cmd.push('-vf', 'format=yuvj420p', '-q:v', '2')
+  cmd.push(options.outPath)
+  return cmd
+}
+
+/**
+ * 抽封面帧：长边限制 1920（1080p 保持清晰，同时把封面体积压在 100–300KB，
+ * 资源管理器缩略图不会卡），统一转 yuvj420p 出高质量 JPG。
+ */
+export function buildCoverExtractArgs(options: {
+  inputPath: string
+  outPath: string
+  /** 已钳位的时间点（秒） */
+  timeSec: number
+  tools?: ToolPaths
+}): string[] {
+  const tools = options.tools ?? DEFAULT_TOOLS
+  if (!Number.isFinite(options.timeSec)) throw new Error('时间点必须是数字')
+  return [
+    tools.ffmpeg,
+    '-hide_banner',
+    '-loglevel',
+    'error',
+    '-nostdin',
+    '-y',
+    '-ss',
+    formatSecondsArg(Math.max(0, options.timeSec)),
+    '-i',
+    options.inputPath,
+    '-frames:v',
+    '1',
+    '-update',
+    '1',
+    '-vf',
+    "scale='min(1920,iw)':-2,format=yuvj420p",
+    '-q:v',
+    '2',
+    options.outPath
+  ]
+}
+
+/**
+ * 把一张 JPG 无损封装成视频的 attached_pic 封面（`-c copy`，不重编码）。
+ *
+ * 关键点：
+ * - 显式 `-map 0:v:0 -map 0:a? -map 1:v:0`：只要主画面 + 全部音轨 + 新封面，
+ *   原片旧封面与 djmd/dbgi/tmcd 数据流天然被丢掉；
+ * - `-c:v:1 copy -disposition:v:1 attached_pic`：第二条视频流（封面）直接复制，
+ *   不重编码。`buildCoverExtractArgs` 抽出的 JPG 已经是标准 `yuvj420p` 高质量图，
+ *   再交给 mjpeg 编码器用默认质量压一遍只会白白损失画质（1.2.8 实测 1.2MB → 350KB）；
+ * - HEVC 主轨要写 **`-tag:v:0 hvc1`**。写成 `-tag:v hvc1` 会把第二条 mjpeg 封面流也打上 hvc1，
+ *   ffmpeg 直接报错（mjpeg 不允许 hevc 标签）；
+ * - `-map_metadata 0` 保住 creation_time 等标准标签。
+ *
+ * ⚠️ 这里**不能**加 `-movflags +use_metadata_tags`：ffmpeg 写 mdta 自定义标签时会顺手把
+ * attached_pic 流整个丢掉（实测 ffmpeg 9.0：输出只剩主视频流，封面数据不落盘，
+ * 见 StackOverflow 上同一个老问题）。代价是 Apple 的 mdta 标签
+ * `com.apple.quicktime.creationdate` 在封面这一趟装不回去，但同一瞬间的
+ * `creation_time`（mvhd，标准标签）完整保留，日期恢复仍按同一时刻走。
+ */
+export function buildEmbedCoverArgs(options: {
+  videoPath: string
+  coverJpgPath: string
+  outPath: string
+  /** 主视频轨是否 HEVC（决定是否写 `-tag:v:0 hvc1`） */
+  isHevc?: boolean
+  /** 默认 true：`-map_metadata 0` 保留原片元数据 */
+  preserveMetadata?: boolean
+  /**
+   * 原片的拍摄时间（epoch ms）。给了就显式把 `creation_time` / Apple 日期写成标准标签：
+   * 裁剪件是用 `+use_metadata_tags` 写出来的，`creation_time` 可能落在 mdta 里，
+   * 封面这一趟不开 mdta 会读不回来——显式补一遍才稳。
+   */
+  dateMs?: number | null
+  tools?: ToolPaths
+}): string[] {
+  const tools = options.tools ?? DEFAULT_TOOLS
+  if (!isCoverContainer(options.outPath)) {
+    throw new Error('当前容器格式暂不支持内嵌封面，仅支持 MP4 / MOV / M4V')
+  }
+  const cmd = [
+    tools.ffmpeg,
+    '-hide_banner',
+    '-loglevel',
+    'error',
+    '-nostdin',
+    '-y',
+    '-i',
+    options.videoPath,
+    '-i',
+    options.coverJpgPath,
+    '-map',
+    '0:v:0',
+    '-map',
+    '0:a?',
+    '-map',
+    '1:v:0',
+    '-c',
+    'copy',
+    '-c:v:1',
+    'copy',
+    '-disposition:v:1',
+    'attached_pic'
+  ]
+  if (options.preserveMetadata !== false) cmd.push('-map_metadata', '0')
+  else cmd.push('-map_metadata', '-1')
+  if (options.isHevc) cmd.push('-tag:v:0', 'hvc1')
+  if (options.preserveMetadata !== false && options.dateMs != null && Number.isFinite(options.dateMs)) {
+    cmd.push(
+      '-metadata',
+      `creation_time=${formatUtcTag(options.dateMs)}`,
+      '-metadata',
+      `com.apple.quicktime.creationdate=${formatAppleTag(options.dateMs)}`
+    )
+  }
+  cmd.push('-write_tmcd', '0', '-movflags', '+faststart')
+  cmd.push(options.outPath)
+  return cmd
+}

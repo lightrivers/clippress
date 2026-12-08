@@ -25,7 +25,11 @@ import type {
   TrimKeyframesResult,
   TrimProgressEvent,
   TrimStartPayload,
-  TrimStartResult
+  TrimStartResult,
+  ExportFramePayload,
+  ExportFrameResult,
+  SetCoverPayload,
+  SetCoverResult
 } from './types'
 
 export interface ClipPressApi {
@@ -60,6 +64,10 @@ export interface ClipPressApi {
   listTrimKeyframes(src: string): Promise<TrimKeyframesResult>
   startTrim(payload: TrimStartPayload): Promise<TrimStartResult>
   stopTrim(): Promise<void>
+  /** 把播放器当前帧导出成原画质图片（JPG / PNG） */
+  exportTrimFrame(payload: ExportFramePayload): Promise<ExportFrameResult>
+  /** 把当前帧写成封面：默认另存，`inPlace: true` 时原地改写当前视频（不改名、保留拍摄日期） */
+  setTrimCover(payload: SetCoverPayload): Promise<SetCoverResult>
   onTrimProgress(cb: (event: TrimProgressEvent) => void): () => void
   onTrimFinished(cb: (event: TrimFinishedPayload) => void): () => void
   openOutput(request: OpenFolderRequest): Promise<void>

@@ -25,7 +25,11 @@ import type {
   TrimKeyframesResult,
   TrimProgressEvent,
   TrimStartPayload,
-  TrimStartResult
+  TrimStartResult,
+  ExportFramePayload,
+  ExportFrameResult,
+  SetCoverPayload,
+  SetCoverResult
 } from '../shared/types'
 
 const api: ClipPressApi = {
@@ -85,6 +89,10 @@ const api: ClipPressApi = {
   startTrim: (payload: TrimStartPayload): Promise<TrimStartResult> =>
     ipcRenderer.invoke(IPC.startTrim, payload),
   stopTrim: () => ipcRenderer.invoke(IPC.stopTrim),
+  exportTrimFrame: (payload: ExportFramePayload): Promise<ExportFrameResult> =>
+    ipcRenderer.invoke(IPC.exportTrimFrame, payload),
+  setTrimCover: (payload: SetCoverPayload): Promise<SetCoverResult> =>
+    ipcRenderer.invoke(IPC.setTrimCover, payload),
   onTrimProgress: (cb: (event: TrimProgressEvent) => void) => {
     const listener = (_: unknown, event: TrimProgressEvent): void => cb(event)
     ipcRenderer.on(IPC.trimProgress, listener)

@@ -17,6 +17,15 @@ export const TRIM_SUFFIX = '_裁剪'
 /** ←/→ 微调步长（秒）。 */
 export const TRIM_STEP_SEC = 0.1
 
+/** 逐帧微调的兜底帧率（读不到 fps 时按 30fps 算一帧）。 */
+export const TRIM_FALLBACK_FPS = 30
+
+/** 一帧的秒数：`1 / fps`，fps 未知 / 非法时按 30fps 兜底。 */
+export function frameStepSeconds(fps: number): number {
+  const safe = Number.isFinite(fps) && fps > 0 ? fps : TRIM_FALLBACK_FPS
+  return 1 / safe
+}
+
 
 /** 按素材帧率换算「同一帧」的判定阈值：一帧的时间再宽一点，最少 0.02 秒。 */
 export function keyframeJumpTolerance(fps: number): number {
@@ -314,6 +323,8 @@ export type TrimKeyAction =
   | 'set-out'
   | 'step-back'
   | 'step-forward'
+  | 'frame-back'
+  | 'frame-forward'
   | 'kf-prev'
   | 'kf-next'
   | 'toggle-play'
@@ -332,7 +343,8 @@ export interface TrimKeyOptions {
 }
 
 /**
- * 快捷键映射：`I` 设入点、`O` 设出点、`←/→` 微调 0.1 秒、`Shift+←/→` 跳关键帧、空格播放/暂停。
+ * 快捷键映射：`I` 设入点、`O` 设出点、`←/→` 微调 0.1 秒、`Shift+←/→` 跳关键帧、
+ * `,` / `.` 逐帧微调（一帧 = 1/fps）、空格播放/暂停。
  * 带 Ctrl/⌘/Alt 的组合键一律放过（留给 Ctrl+O 选片、Ctrl+Enter 开始裁剪）。
  */
 export function trimKeyAction(
@@ -353,6 +365,12 @@ export function trimKeyAction(
       return shift ? 'kf-prev' : 'step-back'
     case 'ArrowRight':
       return shift ? 'kf-next' : 'step-forward'
+    case ',':
+    case '，':
+      return 'frame-back'
+    case '.':
+    case '。':
+      return 'frame-forward'
     case ' ':
     case 'Spacebar':
       return 'toggle-play'

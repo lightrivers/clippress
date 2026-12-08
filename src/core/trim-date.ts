@@ -41,6 +41,19 @@ export function modeADateRestore(options: ModeADateRestoreOptions = {}): TrimDat
       item.checked = true
       const result = await recoverAItem(item, { tools, fileTimes })
       return { ok: result.ok, error: result.error }
+    },
+    async syncSystemTime(
+      outPath: string,
+      dateMs: number,
+      creationMs?: number
+    ): Promise<{ ok: boolean; error: string }> {
+      // 只对齐文件时间，不动容器：带封面的成品落盘后用它收尾，绝不会触发重封装
+      // 不传 creationMs 时保持旧调用形状（两个参数），第三方适配器实现不受影响
+      const sync =
+        creationMs == null
+          ? await fileTimes.syncFileTimes(outPath, dateMs)
+          : await fileTimes.syncFileTimes(outPath, dateMs, creationMs)
+      return { ok: Boolean(sync.ok), error: sync.ok ? '' : `系统时间同步失败：${sync.error || '未知原因'}` }
     }
   }
 }
