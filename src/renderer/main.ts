@@ -3,6 +3,7 @@ import type {
   AppSettings,
   CompressItem,
   CompressParams,
+  ExportFrameFormat,
   SampleEstimateResponse,
   FfmpegStatus,
   GpuInfo,
@@ -50,6 +51,7 @@ import { formatThreeLayerPreview, parseSmartDateInput } from '../shared/smart-da
 import {
   clampSeconds,
   formatTimecode,
+  frameStepSeconds,
   keyframeErrorText,
   keyframeJumpTolerance,
   nudgeSeconds,
@@ -204,6 +206,17 @@ const $ = {
   trimHint: el<HTMLDivElement>('b-trim-hint'),
   trimDone: el<HTMLDivElement>('b-trim-done'),
   trimDonePath: el<HTMLElement>('b-trim-done-path'),
+  trimDoneClose: el<HTMLButtonElement>('b-trim-done-close'),
+  trimOutName: el<HTMLInputElement>('b-trim-outname'),
+  trimNameDate: el<HTMLButtonElement>('b-trim-name-date'),
+  trimNameDateText: el<HTMLSpanElement>('b-trim-name-date-text'),
+  trimExtBadge: el<HTMLSpanElement>('b-trim-ext-badge'),
+  trimExportFrame: el<HTMLButtonElement>('b-trim-export-frame'),
+  trimFrameFmt: el<HTMLDivElement>('b-trim-frame-fmt'),
+  trimMarkCover: el<HTMLButtonElement>('b-trim-mark-cover'),
+  trimMarkCoverText: el<HTMLSpanElement>('b-trim-mark-cover-text'),
+  trimCoverClear: el<HTMLSpanElement>('b-trim-cover-clear'),
+  trimSetCover: el<HTMLButtonElement>('b-trim-set-cover'),
   trimStart: el<HTMLButtonElement>('b-trim-start'),
   trimStop: el<HTMLButtonElement>('b-trim-stop')
 }
@@ -293,6 +306,18 @@ interface TrimState {
   restoreDate: boolean
   /** 自定义输出目录；空串表示默认「原片同级 _裁剪」 */
   customOutDir: string
+  /** 自定义输出文件名（不含扩展名）；空串表示默认 `<原名>_裁剪` */
+  customBaseName: string
+  /** 当前视频的拍摄日期前缀（YYYYMMDD），拿不到时为空串（日期胶囊隐藏） */
+  creationPrefix: string
+  /** 导出当前帧的图片格式，默认 JPG；记在 localStorage 里跨启动保持 */
+  frameFormat: ExportFrameFormat
+  /** 已标记为「本次裁剪封面」的帧时间点（秒）；null 表示没标记 */
+  coverMarkSec: number | null
+  /** 正在导出当前帧 */
+  exporting: boolean
+  /** 正在把当前画面写成原视频封面（原地覆盖） */
+  settingCover: boolean
   keyframesLoading: boolean
   keyframesError: string
   running: boolean
@@ -302,6 +327,9 @@ interface TrimState {
   /** 最近一次成功的成品路径（「打开输出文件夹」用） */
   lastOutPath: string
 }
+
+/** 导出格式的记忆键（localStorage）：跨启动保持上次选的 JPG / PNG。 */
+const FRAME_FORMAT_KEY = 'clippress.trimFrameFormat'
 
 const trim: TrimState = {
   queue: [],
@@ -313,6 +341,12 @@ const trim: TrimState = {
   drag: null,
   restoreDate: true,
   customOutDir: '',
+  customBaseName: '',
+  creationPrefix: '',
+  frameFormat: readFrameFormat(),
+  coverMarkSec: null,
+  exporting: false,
+  settingCover: false,
   keyframesLoading: false,
   keyframesError: '',
   running: false,
@@ -1780,7 +1814,7 @@ function trimGateInput(): TrimGateInput {
     compressRunning: state.running,
     recoveryRunning: state.recoveryRunning,
     estimateRunning: samplerBusy,
-    trimRunning: trim.running,
+    trimRunning: trimBusy(),
     hasSelection: Boolean(trimSelected()),
     keyframesReady: !trim.keyframesLoading && !trim.keyframesError && trim.keyframes.length > 0,
     keyframesError: trim.keyframesError,
@@ -1791,6 +1825,306 @@ function trimGateInput(): TrimGateInput {
 /** 开始按钮的禁用原因；空串表示可以开始。 */
 function trimBlocker(): string {
   return trimStartBlocker(trimGateInput())
+}
+
+/* ---- 1.2.8：输出文件名 / 导出当前帧 / 设置封面 ---- */
+
+/** 记住上次选的导出格式（默认 JPG）。localStorage 不可用时静默回落。 */
+function readFrameFormat(): ExportFrameFormat {
+  try {
+    return window.localStorage.getItem(FRAME_FORMAT_KEY) === 'png' ? 'png' : 'jpg'
+  } catch {
+    return 'jpg'
+  }
+}
+
+function writeFrameFormat(format: ExportFrameFormat): void {
+  try {
+    window.localStorage.setItem(FRAME_FORMAT_KEY, format)
+  } catch {
+    /* ignore */
+  }
+}
+
+/** 裁剪页是否有任务在跑：裁剪 / 导出帧 / 写封面三者互斥。 */
+function trimBusy(): boolean {
+  return trim.running || trim.exporting || trim.settingCover
+}
+
+/** 文件名后缀（含点，保持原样大小写，与真实输出一致）；没有后缀返回空串。 */
+function fileExtOf(name: string): string {
+  const dot = name.lastIndexOf('.')
+  return dot > 0 ? name.slice(dot) : ''
+}
+
+/** 体积的大白话写法：`1.2 MB` / `340 KB`；未知返回空串。 */
+function sizeLabel(bytes: number | undefined): string {
+  if (bytes == null || !Number.isFinite(bytes) || bytes <= 0) return ''
+  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+  return `${Math.max(1, Math.round(bytes / 1024))} KB`
+}
+
+/** 输出文件名区块：输入框内容、扩展名徽标、日期前缀胶囊的可用状态。 */
+function updateTrimNameBox(): void {
+  const item = trimSelected()
+  const busy = trimBusy()
+  if (document.activeElement !== $.trimOutName && $.trimOutName.value !== trim.customBaseName) {
+    $.trimOutName.value = trim.customBaseName
+  }
+  const ext = item ? fileExtOf(item.name) : ''
+  $.trimExtBadge.textContent = ext || '—'
+  $.trimExtBadge.classList.toggle('is-hidden', !ext)
+  $.trimOutName.disabled = !item || busy
+  $.trimOutName.placeholder = item ? '留空 = 原名_裁剪' : '先选一条视频'
+  $.trimNameDate.classList.toggle('is-hidden', !item || !trim.creationPrefix)
+  $.trimNameDate.disabled = !item || !trim.creationPrefix || busy
+  if (trim.creationPrefix) {
+    $.trimNameDateText.textContent = `${trim.creationPrefix}_`
+    $.trimNameDate.title = `填入拍摄日期前缀 ${trim.creationPrefix}_`
+  }
+}
+
+/**
+ * 点「+ 20261128_」：空 → 直接填入；已有内容但没这个前缀 → 插到最前面；
+ * 已经有该前缀 → 不重复拼接，只把光标移到末尾。
+ */
+function applyTrimDatePrefix(): void {
+  const item = trimSelected()
+  if (!item || trimBusy() || !trim.creationPrefix) return
+  const prefix = `${trim.creationPrefix}_`
+  const current = $.trimOutName.value.trim()
+  let next = current
+  if (!current) next = prefix
+  else if (!current.startsWith(prefix)) next = `${prefix}${current}`
+  trim.customBaseName = next
+  $.trimOutName.value = next
+  $.trimOutName.focus()
+  const end = next.length
+  try {
+    $.trimOutName.setSelectionRange(end, end)
+  } catch {
+    /* ignore */
+  }
+}
+
+/** 画帧工具条：导出 / 设封面按钮的可用状态与文案。 */
+function updateTrimFrameBar(): void {
+  const item = trimSelected()
+  const busy = trimBusy()
+  $.trimExportFrame.disabled = !item || busy
+  $.trimExportFrame.textContent = trim.exporting ? '导出中…' : '导出当前帧'
+  $.trimSetCover.disabled = !item || busy
+  $.trimSetCover.textContent = trim.settingCover ? '更新中…' : '设为原视频封面'
+  $.trimMarkCover.disabled = !item || busy
+  $.trimMarkCover.classList.toggle('is-marked', trim.coverMarkSec != null)
+  $.trimMarkCoverText.textContent =
+    trim.coverMarkSec != null
+      ? `✓ 裁剪封面 ${formatTimecode(trim.coverMarkSec)}`
+      : '标记为裁剪封面'
+  $.trimMarkCover.title =
+    trim.coverMarkSec != null ? '用当前画面替换已标记的封面帧' : '把当前画面标记为这次裁剪的封面'
+  $.trimFrameFmt.querySelectorAll<HTMLButtonElement>('button[data-fmt]').forEach((button) => {
+    const active = button.dataset.fmt === trim.frameFormat
+    button.classList.toggle('is-active', active)
+    button.setAttribute('aria-pressed', active ? 'true' : 'false')
+    button.disabled = busy
+  })
+  updateTrimNameBox()
+}
+
+function setTrimFrameFormat(format: ExportFrameFormat): void {
+  if (trim.frameFormat === format) return
+  trim.frameFormat = format
+  writeFrameFormat(format)
+  updateTrimFrameBar()
+}
+
+/** 「标记为裁剪封面」：记下当前画面时间点；再点一次可换成新画面。 */
+function markTrimCoverFrame(): void {
+  const item = trimSelected()
+  if (!item || trimBusy()) return
+  const sec = Number(clampSeconds($.trimVideo.currentTime || 0, trim.duration).toFixed(2))
+  trim.coverMarkSec = sec
+  trim.error = ''
+  hideTrimDone()
+  updateTrimFrameBar()
+  toast(`已把 ${formatTimecode(sec)} 这一帧标为裁剪封面，开始裁剪时会自动写进成品`, 4200)
+}
+
+function clearTrimCoverMark(): void {
+  if (trim.coverMarkSec == null) return
+  trim.coverMarkSec = null
+  updateTrimFrameBar()
+  toast('已取消封面标记', 2000)
+}
+
+/** 导出当前帧：JPG / PNG，走主进程内置 ffmpeg，原画质。 */
+async function exportTrimFrameNow(): Promise<void> {
+  const item = trimSelected()
+  if (!item || trimBusy()) return
+  const timeSec = Number((Number($.trimVideo.currentTime) || 0).toFixed(3))
+  trim.exporting = true
+  trim.error = ''
+  hideTrimDone()
+  updateTrimFrameBar()
+  updateTrimControls()
+  try {
+    const result = await api.exportTrimFrame({
+      src: item.path,
+      timeSec,
+      format: trim.frameFormat,
+      outDir: resolveTrimOutDir(item.path, trim.customOutDir),
+      customBaseName: trim.customBaseName.trim() || undefined
+    })
+    if (result.ok && result.outputPath) {
+      trim.lastOutPath = result.outputPath
+      const dims =
+        result.width && result.height ? ` · ${result.width}×${result.height}` : ''
+      const size = sizeLabel(result.sizeBytes)
+      showTrimDone({
+        ok: true,
+        label: '✓ 已导出当前帧：',
+        pathText: fileNameOf(result.outputPath),
+        meta: `（${result.format.toUpperCase()}${dims}${size ? ` · ${size}` : ''}）`,
+        dirText: `输出目录：${dirNameOf(result.outputPath)}`,
+        fullPath: result.outputPath
+      })
+      toast(`当前帧已导出：${fileNameOf(result.outputPath)}`, 4500)
+    } else {
+      const message = result.error || '导出当前帧失败'
+      trim.error = message
+      showTrimDone({
+        ok: false,
+        label: '✕ 导出当前帧失败：',
+        pathText: message,
+        meta: '',
+        dirText: '',
+        fullPath: ''
+      })
+      toast(`导出当前帧失败：${message}`, 6500)
+    }
+  } catch (err) {
+    const message = (err as Error).message
+    trim.error = message
+    toast(`导出当前帧失败：${message}`, 6500)
+  } finally {
+    trim.exporting = false
+    updateTrimFrameBar()
+    updateTrimControls()
+    updateTrimDock()
+  }
+}
+
+/**
+ * 「设为原视频封面」：把当前画面无损写成当前视频的 attached_pic 并原地保存。
+ *
+ * 关键：ffmpeg 要替换的就是 <video> 正在播放的同一个文件，Windows 上 Chromium 的
+ * 媒体管线会一直占着文件句柄。所以先暂停、摘掉 src 并 load() 释放文件锁，等 60ms
+ * 再调用主进程；无论成功失败都在 finally 里带缓存戳重新加载并回到原时间点。
+ */
+async function setTrimCoverNow(): Promise<void> {
+  const item = trimSelected()
+  if (!item || trimBusy()) return
+  const video = $.trimVideo
+  const targetPath = item.path
+  const savedTime = Number(video.currentTime) || 0
+  const coverTimeSec = Number(savedTime.toFixed(3))
+  const wasPlaying = !video.paused
+  const restoreDate = trim.restoreDate
+  trim.settingCover = true
+  trim.error = ''
+  hideTrimDone()
+  updateTrimFrameBar()
+  updateTrimControls()
+
+  // 1) 释放句柄：暂停 → 摘 src → load() → 等媒体管线松手
+  video.pause()
+  try {
+    video.removeAttribute('src')
+    video.load()
+  } catch {
+    /* 播放器还没挂载时忽略 */
+  }
+  await new Promise((resolve) => setTimeout(resolve, 60))
+
+  try {
+    // 2) 主进程原地覆盖（不改名、不新建子目录）
+    const result = await api.setTrimCover({
+      src: targetPath,
+      coverTimeSec,
+      restoreDate,
+      inPlace: true
+    })
+    if (result.ok) {
+      trim.lastOutPath = targetPath
+      showTrimDone({
+        ok: true,
+        label: '✓ 已更新封面：',
+        pathText: fileNameOf(targetPath),
+        meta: `（${formatTimecode(coverTimeSec)}${result.dateRestored ? ' · 拍摄日期已恢复' : ''}）`,
+        dirText: `位置：${dirNameOf(targetPath)}`,
+        fullPath: targetPath,
+        openLabel: '打开所在文件夹'
+      })
+      toast(`封面已原地更新：${fileNameOf(targetPath)}`, 4800)
+    } else {
+      const message = result.error || '更新封面失败'
+      trim.error = message
+      showTrimDone({
+        ok: false,
+        label: '✕ 更新封面失败：',
+        pathText: message,
+        meta: '',
+        dirText: '',
+        fullPath: ''
+      })
+      toast(`更新封面失败：${message}`, 6500)
+    }
+  } catch (err) {
+    const message = (err as Error).message
+    trim.error = message
+    showTrimDone({
+      ok: false,
+      label: '✕ 更新封面失败：',
+      pathText: message,
+      meta: '',
+      dirText: '',
+      fullPath: ''
+    })
+    toast(`更新封面失败：${message}`, 6500)
+  } finally {
+    // 3) 文件已经换掉：带时间戳 query 重新加载，避免复用旧缓存，并回到原画面
+    reloadTrimVideoAfterCover(targetPath, savedTime, wasPlaying)
+    trim.settingCover = false
+    updateTrimFrameBar()
+    updateTrimControls()
+    updateTrimDock()
+  }
+}
+
+/** 原地覆盖后重新挂载 <video>：`?v=时间戳` 丢弃旧内容，metadata 就绪后回到原时间点。 */
+function reloadTrimVideoAfterCover(sourcePath: string, atSec: number, resume: boolean): void {
+  const video = $.trimVideo
+  try {
+    const base = api.pathToFileURL(sourcePath)
+    const sep = base.includes('?') ? '&' : '?'
+    video.src = `${base}${sep}v=${Date.now()}`
+    video.load()
+  } catch (err) {
+    trim.error = `播放器重新加载失败：${(err as Error).message}`
+    return
+  }
+  const restore = (): void => {
+    video.removeEventListener('loadedmetadata', restore)
+    try {
+      const max = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : atSec
+      video.currentTime = Math.min(Math.max(0, atSec), max)
+    } catch {
+      /* 媒体还没就绪时忽略 */
+    }
+    if (resume) void video.play().catch(() => undefined)
+  }
+  video.addEventListener('loadedmetadata', restore)
 }
 
 function trimPercentOf(seconds: number): number {
@@ -2020,6 +2354,7 @@ function renderTrimStage(): void {
   $.trimRestore.disabled = trim.running
   $.trimOutdir.disabled = trim.running
   updateTrimOutdir()
+  updateTrimFrameBar()
   updateTrimControls()
   updateTrimDock()
 }
@@ -2078,31 +2413,63 @@ function hideTrimDone(): void {
   $.trimDone.classList.remove('is-visible', 'is-error')
 }
 
-/** 完成提示：成品文件名 + 输出目录两行 + 「打开输出文件夹」；失败时同一条横幅切成错误样式。 */
-function showTrimDone(event: TrimFinishedPayload): void {
-  trim.lastOutPath = event.ok ? event.outPath : ''
+/** 完成条的统一内容：三种成功结果（裁剪 / 导出帧 / 设封面）和失败共用一套结构。 */
+interface TrimDoneBanner {
+  ok: boolean
+  label: string
+  pathText: string
+  meta: string
+  dirText: string
+  fullPath: string
+  /** 「打开…」按钮文案；省略时用「打开输出文件夹」（原地覆盖时改成「打开所在文件夹」） */
+  openLabel?: string
+}
+
+/** 完成提示：成品文件名 + 输出目录两行 + 「打开输出文件夹」+ 收起按钮；失败时同一条横幅切成错误样式。 */
+function showTrimDone(banner: TrimDoneBanner): void {
   const label = el<HTMLSpanElement>('b-trim-done-label')
   const meta = el<HTMLSpanElement>('b-trim-done-meta')
   const dirLine = el<HTMLDivElement>('b-trim-done-dir')
   const openBtn = el<HTMLButtonElement>('b-trim-open-folder')
-  label.textContent = event.ok ? '✓ 已完成：' : '✕ 裁剪失败：'
-  $.trimDonePath.textContent = event.ok ? fileNameOf(event.outPath) : event.error
-  meta.textContent = event.ok
-    ? `（${formatTimecode(event.outputDurationSec)}${
-        event.dateRestored ? ' · 拍摄日期已恢复' : ''
-      }${
-        Math.abs(event.startSec - event.requestedStartSec) > 1e-3
-          ? ` · 起点已吸附（${formatTimecode(event.requestedStartSec)} → ${formatTimecode(
-              event.startSec
-            )}）`
-          : ''
-      }）`
-    : ''
-  dirLine.textContent = event.ok ? `输出目录：${dirNameOf(event.outPath)}` : ''
-  $.trimDonePath.title = event.outPath
-  openBtn.style.display = event.ok ? '' : 'none'
-  $.trimDone.classList.toggle('is-error', !event.ok)
+  label.textContent = banner.label
+  $.trimDonePath.textContent = banner.pathText
+  $.trimDonePath.title = banner.fullPath || banner.pathText
+  meta.textContent = banner.meta
+  dirLine.textContent = banner.dirText
+  openBtn.style.display = banner.ok && banner.fullPath ? '' : 'none'
+  openBtn.textContent = banner.openLabel ?? '打开输出文件夹'
+  $.trimDone.classList.toggle('is-error', !banner.ok)
   $.trimDone.classList.add('is-visible')
+}
+
+/** 裁剪完成 → 完成条内容（文件名、时长、是否恢复日期、起点是否被吸附）。 */
+function trimDoneFromFinished(event: TrimFinishedPayload): TrimDoneBanner {
+  if (!event.ok) {
+    return {
+      ok: false,
+      label: '✕ 裁剪失败：',
+      pathText: event.error,
+      meta: '',
+      dirText: '',
+      fullPath: ''
+    }
+  }
+  return {
+    ok: true,
+    label: '✓ 已完成：',
+    pathText: fileNameOf(event.outPath),
+    meta: `（${formatTimecode(event.outputDurationSec)}${
+      event.dateRestored ? ' · 拍摄日期已恢复' : ''
+    }${
+      Math.abs(event.startSec - event.requestedStartSec) > 1e-3
+        ? ` · 起点已吸附（${formatTimecode(event.requestedStartSec)} → ${formatTimecode(
+            event.startSec
+          )}）`
+        : ''
+    }）`,
+    dirText: `输出目录：${dirNameOf(event.outPath)}`,
+    fullPath: event.outPath
+  }
 }
 
 function seekTrim(seconds: number): void {
@@ -2162,6 +2529,14 @@ function nudgeTrim(delta: number): void {
   seekTrim(nudgeSeconds($.trimVideo.currentTime || 0, delta, trim.duration))
 }
 
+/** 逐帧微调（`,` / `.`）：按素材 `1/fps` 步进，fps 未知时按 30fps 兜底。 */
+function nudgeTrimByFrame(direction: -1 | 1): void {
+  const item = trimSelected()
+  if (!item || trimBusy()) return
+  const step = frameStepSeconds(item.fps)
+  seekTrim(nudgeSeconds(Number($.trimVideo.currentTime) || 0, direction * step, trim.duration))
+}
+
 function jumpTrimKeyframe(direction: 'prev' | 'next'): void {
   if (!trimSelected() || trim.running) return
   if (!trim.keyframes.length) {
@@ -2215,6 +2590,10 @@ async function selectTrimItem(id: string): Promise<void> {
   trim.error = ''
   trim.finished = null
   trim.lastOutPath = ''
+  // 换片：输出文件名与封面标记都跟着清掉，日期前缀等探测结果回来再填
+  trim.customBaseName = ''
+  trim.creationPrefix = ''
+  trim.coverMarkSec = null
   hideTrimDone()
   loadTrimVideo(item)
   renderTrimList()
@@ -2229,6 +2608,7 @@ async function selectTrimItem(id: string): Promise<void> {
   // 读取期间用户又点了别的卡片：丢掉这次的结果
   if (trim.selectedId !== id) return
   trim.keyframesLoading = false
+  trim.creationPrefix = result.creationDatePrefix ?? ''
   if (result.error) {
     trim.keyframesError = result.error
     trim.keyframes = []
@@ -2352,7 +2732,9 @@ async function startTrim(): Promise<void> {
       endSec: trim.outSec,
       snap: TRIM_ENGINE_SNAP,
       outDir,
-      restoreDate: trim.restoreDate
+      restoreDate: trim.restoreDate,
+      customBaseName: trim.customBaseName.trim() || undefined,
+      coverTimeSec: trim.coverMarkSec ?? undefined
     })
   } catch (err) {
     trim.running = false
@@ -2399,6 +2781,12 @@ function handleTrimKey(action: TrimKeyAction): void {
       break
     case 'step-forward':
       nudgeTrim(TRIM_STEP_SEC)
+      break
+    case 'frame-back':
+      nudgeTrimByFrame(-1)
+      break
+    case 'frame-forward':
+      nudgeTrimByFrame(1)
       break
     case 'kf-prev':
       jumpTrimKeyframe('prev')
@@ -2569,6 +2957,9 @@ function bindTrimEvents(): void {
     trim.finished = null
     trim.lastOutPath = ''
     trim.error = ''
+    trim.customBaseName = ''
+    trim.creationPrefix = ''
+    trim.coverMarkSec = null
     $.trimVideo.pause()
     $.trimVideo.removeAttribute('src')
     $.trimVideo.load()
@@ -2606,6 +2997,43 @@ function bindTrimEvents(): void {
     updateTrimOutdir()
     toast(`输出目录改为：${dir}`, 2600)
   })
+  /* ---- 输出文件名 ---- */
+  $.trimOutName.addEventListener('input', () => {
+    if (trimBusy()) return
+    trim.customBaseName = $.trimOutName.value
+  })
+  $.trimOutName.addEventListener('change', () => {
+    if (trimBusy()) return
+    trim.customBaseName = $.trimOutName.value.trim()
+    $.trimOutName.value = trim.customBaseName
+  })
+  $.trimNameDate.addEventListener('click', applyTrimDatePrefix)
+  /* ---- 画帧工具条：导出当前帧 / 标记封面 / 设为原视频封面 ---- */
+  $.trimExportFrame.addEventListener('click', () => void exportTrimFrameNow())
+  $.trimFrameFmt.addEventListener('click', (event) => {
+    const button = (event.target as Element | null)?.closest?.(
+      'button[data-fmt]'
+    ) as HTMLButtonElement | null
+    if (!button) return
+    if (button.disabled) return
+    setTrimFrameFormat(button.dataset.fmt === 'png' ? 'png' : 'jpg')
+  })
+  $.trimCoverClear.addEventListener('click', (event) => {
+    event.stopPropagation()
+    clearTrimCoverMark()
+  })
+  $.trimCoverClear.addEventListener('keydown', (event) => {
+    if (event.key !== 'Enter' && event.key !== ' ') return
+    event.preventDefault()
+    event.stopPropagation()
+    clearTrimCoverMark()
+  })
+  $.trimMarkCover.addEventListener('click', (event) => {
+    if ((event.target as Element | null)?.closest?.('.trim-cover-clear')) return
+    markTrimCoverFrame()
+  })
+  $.trimSetCover.addEventListener('click', () => void setTrimCoverNow())
+  $.trimDoneClose.addEventListener('click', hideTrimDone)
   $.trimStart.addEventListener('click', () => void startTrim())
   $.trimStop.addEventListener('click', stopTrim)
   el<HTMLButtonElement>('b-trim-open-folder').addEventListener('click', openTrimOutput)
@@ -2625,6 +3053,8 @@ function bindTrimEvents(): void {
     $.trimPlay.textContent = '▶ 播放'
   })
   $.trimVideo.addEventListener('error', () => {
+    // 原地设封面时会主动摘掉 src 释放文件锁，这段空窗期的 error 不是真的播放失败
+    if (trim.settingCover) return
     $.trimPlayerEmpty.classList.remove('is-hidden')
     trim.error =
       '播放器加载不了这个本地文件（开发服务器模式下 Chromium 会拦截 file:// 视频，请用 npm run build 后的正式包测试播放器；设点与裁剪不受影响）'
@@ -3468,7 +3898,8 @@ function bindIpcEvents(): void {
     if (event.ok) {
       trim.percent = 100
       trim.error = ''
-      showTrimDone(event)
+      trim.lastOutPath = event.outPath
+      showTrimDone(trimDoneFromFinished(event))
       toast(
         event.dateRestored
           ? `无损裁剪完成，拍摄日期已恢复：${event.name}`
@@ -3483,7 +3914,8 @@ function bindIpcEvents(): void {
     } else {
       trim.percent = 0
       trim.error = event.error || '裁剪失败'
-      showTrimDone(event)
+      trim.lastOutPath = ''
+      showTrimDone(trimDoneFromFinished(event))
       toast(`裁剪失败：${trim.error}`, 7000)
     }
     renderTrimList()

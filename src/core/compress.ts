@@ -32,7 +32,11 @@ export interface FileTimeSyncResult {
 }
 
 export interface FileTimesAdapter {
-  syncFileTimes(filePath: string, dateMs: number): Promise<FileTimeSyncResult>
+  /**
+   * 同步文件时间。`creationMs` 省略时与 `dateMs` 相同；
+   * 原地覆盖封面时用它把“创建时间”和“修改时间”分别还原成原文件的值。
+   */
+  syncFileTimes(filePath: string, dateMs: number, creationMs?: number): Promise<FileTimeSyncResult>
 }
 
 export const NULL_FILE_TIMES: FileTimesAdapter = {

@@ -26,7 +26,11 @@ import type {
   TrimKeyframesResult,
   TrimProgressEvent,
   TrimStartPayload,
-  TrimStartResult
+  TrimStartResult,
+  ExportFramePayload,
+  ExportFrameResult,
+  SetCoverPayload,
+  SetCoverResult
 } from '../shared/types'
 import { IPC } from '../shared/ipc'
 import type { ToolPaths } from '../core/tools'
@@ -45,15 +49,16 @@ import {
 import { probeMedia } from '../core/probe'
 import { listKeyframes } from '../core/keyframes'
 import { buildTrimOutputPath, mainVideoStreamIndex, trimFile } from '../core/trim'
+import { exportVideoFrame, setVideoCover } from '../core/trim-frame'
 import { modeADateRestore } from '../core/trim-date'
-import { directorySourceDate, formatShanghai } from '../core/dates'
+import { creationDatePrefix, directorySourceDate, formatShanghai } from '../core/dates'
 import {
   buildDestination,
   normalizeParams,
   RECOVER_EXTS,
   SOURCE_EXTS
 } from '../core/presets'
-import { fileTimes } from './file-times'
+import { fileTimes, notifyShellFileUpdated } from './file-times'
 import type { Store } from './store'
 
 interface Context {
@@ -642,7 +647,9 @@ export function registerIpc(context: Context): void {
       return {
         src: probe.path,
         duration: probe.duration,
-        keyframes: keyframes.map((kf) => kf.timeSec)
+        keyframes: keyframes.map((kf) => kf.timeSec),
+        // 输出文件名区块的「+ 20261128_」胶囊：容器日期 → 文件名日期 → mtime
+        creationDatePrefix: creationDatePrefix(probe, probe.path)
       }
     } catch (err) {
       return { src: filePath, duration: 0, keyframes: [], error: (err as Error).message }
@@ -672,12 +679,18 @@ export function registerIpc(context: Context): void {
 
     // 命令数组在主进程构造：渲染进程只给数据，这里先把最终输出名定下来（重名顺延 _2/_3）
     const reserved = new Set<string>()
+    const customBaseName = String(payload.customBaseName ?? '')
+    const coverTimeSec =
+      typeof payload.coverTimeSec === 'number' && Number.isFinite(payload.coverTimeSec)
+        ? payload.coverTimeSec
+        : undefined
     let outPath: string
     try {
       outPath = buildTrimOutputPath({
         src,
         outDir: payload.outDir?.trim() ? payload.outDir : null,
-        reserved
+        reserved,
+        customBaseName
       })
     } catch (err) {
       return { ok: false, error: (err as Error).message }
@@ -705,6 +718,8 @@ export function registerIpc(context: Context): void {
           outDir: payload.outDir?.trim() ? payload.outDir : null,
           dst: outPath,
           reserved,
+          customBaseName,
+          coverTimeSec,
           tools: snapshot.tools,
           signal: abort.signal,
           restoreDate,
@@ -776,6 +791,82 @@ export function registerIpc(context: Context): void {
     trimAbort?.abort()
     return undefined
   })
+
+  /**
+   * 导出当前帧（JPG / PNG）。只读操作，但也要等 ffmpeg 就绪、且不能和正在跑的任务抢 ffmpeg。
+   */
+  ipcMain.handle(
+    IPC.exportTrimFrame,
+    async (_event, payload: ExportFramePayload): Promise<ExportFrameResult> => {
+      const format = payload?.format === 'png' ? 'png' : 'jpg'
+      if (!payload || typeof payload !== 'object') {
+        return { ok: false, format, error: '导出参数不合法' }
+      }
+      if (trimAbort || compressAbort || recoveryAbort) {
+        return { ok: false, format, error: '正在压片 / 裁剪 / 恢复，等任务结束后再导出当前帧' }
+      }
+      const src = String(payload.src ?? '')
+      if (!src.trim()) return { ok: false, format, error: '没有指定要导出的视频' }
+      if (!Number.isFinite(payload.timeSec)) {
+        return { ok: false, format, error: '当前时间点不合法' }
+      }
+      const snapshot = await context.whenFfmpegReady()
+      const blocked = commandBlockReason(snapshot.status)
+      if (blocked) return { ok: false, format, error: blocked }
+      try {
+        return await exportVideoFrame({
+          inputPath: src,
+          timeSec: payload.timeSec,
+          format,
+          outDir: payload.outDir?.trim() ? payload.outDir : undefined,
+          customBaseName: payload.customBaseName,
+          tools: snapshot.tools
+        })
+      } catch (err) {
+        return { ok: false, format, error: (err as Error).message }
+      }
+    }
+  )
+
+  /**
+   * 设封面：默认「仅设封面并另存」（原片零覆盖）；
+   * 渲染进程传 `inPlace: true` 时原地改写当前视频封面（同名、同目录、保留拍摄日期）。
+   */
+  ipcMain.handle(
+    IPC.setTrimCover,
+    async (_event, payload: SetCoverPayload): Promise<SetCoverResult> => {
+      if (!payload || typeof payload !== 'object') return { ok: false, error: '封面参数不合法' }
+      if (trimAbort || compressAbort || recoveryAbort) {
+        return { ok: false, error: '正在压片 / 裁剪 / 恢复，等任务结束后再设封面' }
+      }
+      const src = String(payload.src ?? '')
+      if (!src.trim()) return { ok: false, error: '没有指定要设封面的视频' }
+      if (!Number.isFinite(payload.coverTimeSec)) {
+        return { ok: false, error: '封面时间点不合法' }
+      }
+      const snapshot = await context.whenFfmpegReady()
+      const blocked = commandBlockReason(snapshot.status)
+      if (blocked) return { ok: false, error: blocked }
+      try {
+        const result = await setVideoCover({
+          inputPath: src,
+          coverTimeSec: payload.coverTimeSec,
+          outDir: payload.outDir?.trim() ? payload.outDir : undefined,
+          customBaseName: payload.customBaseName,
+          restoreDate: payload.restoreDate,
+          inPlace: payload.inPlace === true,
+          dateRestore: modeADateRestore({ tools: snapshot.tools, fileTimes }),
+          tools: snapshot.tools
+        })
+        // 原地覆盖后主动通知资源管理器更新这个文件：mtime 微调已能破缓存，
+        // 这里再发一次 SHChangeNotify 双保险（非 Windows 为空操作，失败静默）。
+        if (result.ok && payload.inPlace === true) notifyShellFileUpdated(src)
+        return result
+      } catch (err) {
+        return { ok: false, error: (err as Error).message }
+      }
+    }
+  )
 
   ipcMain.handle(IPC.listSources, async (_event, dir: string, recursive: boolean): Promise<SourceCandidate[]> => {
     const files = iterVideoFiles(dir, recursive, RECOVER_EXTS)

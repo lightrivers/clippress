@@ -323,6 +323,33 @@ export function fsTimes(filePath: string): FsTimes {
   }
 }
 
+/**
+ * 拍摄日期前缀 `YYYYMMDD`（本地 +08:00 日期），给「输出文件名」的日期胶囊用：
+ * 容器 creation_time / Apple 日期 → 文件名时间戳 → 文件名里的 8 位日期 → 文件 mtime。
+ * 全都拿不到时返回空串（界面隐藏胶囊按钮）。
+ */
+export function creationDatePrefix(probe: MediaProbe, filePath: string): string {
+  const stamp = (epochMs: number): string => {
+    const p = zonedParts(epochMs, SHANGHAI)
+    return `${p.year}${pad2(p.month)}${pad2(p.day)}`
+  }
+  const inner = internalDateInfo(probe)
+  if (inner) return stamp(inner.epochMs)
+  const withTime = filenameDateTime(filePath)
+  if (withTime != null) return stamp(withTime)
+  const bare = path
+    .basename(filePath, path.extname(filePath))
+    .match(/(?<!\d)(20\d{2})(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])(?!\d)/)
+  if (bare && isValidCalendarDate(Number(bare[1]), Number(bare[2]), Number(bare[3]))) {
+    return `${bare[1]}${bare[2]}${bare[3]}`
+  }
+  try {
+    return stamp(fs.statSync(filePath).mtimeMs)
+  } catch {
+    return ''
+  }
+}
+
 export function sameInstant(
   a: number | null | undefined,
   b: number | null | undefined,

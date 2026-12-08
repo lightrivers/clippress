@@ -2014,10 +2014,11 @@ body.tab-trim .view-panel { gap: 0; }
 .btn-solid:active:not(:disabled) { transform: scale(.98); }
 .btn-solid:disabled { opacity: .4; cursor: not-allowed; }
 
-/* 完成提示浮在画布底部，不挤动版面 */
+/* 完成提示：1.2.8 起是正常 flex 文档流子项，排在按钮区 / 画帧工具条下方，
+   不再绝对定位压在播放控制栏上；展开时由画布自然收缩让出高度。 */
 .trim-done {
-  position: absolute; left: 12px; right: 12px; bottom: 10px; z-index: 8;
-  box-shadow: var(--shadow-pop);
+  position: static; flex-shrink: 0; margin-top: 2px;
+  box-shadow: var(--shadow-soft);
 }
 
 /* 空态同样铺满主区 */
@@ -2353,3 +2354,177 @@ body.tab-trim .view-panel { gap: 0; }
    18. 1.2.6 · 浅色三级文字对比度（#9C948C 2.68:1 → #756D66 4.55:1）
    只调 :root 浅色 --text-3；深色主题的同名变量在媒体查询里独立定义，不受影响。
    -------------------------------------------------------------------------- */
+
+/* --------------------------------------------------------------------------
+   19. 1.2.8 · 输出文件名 / 画帧工具条 / 完成条（暖纸工坊）
+   -------------------------------------------------------------------------- */
+
+/* 画布：随窗口自适应伸缩；完成条展开时自然收缩，绝不溢出窗口。
+   高度由 flex 决定，宽度按 16:9 由 aspect-ratio 反算（align-self 居中），
+   窄窗时 max-width 收口，画面仍由 object-fit: contain 保证不拉伸。 */
+.trim-stage .trim-player {
+  flex: 1 1 0;
+  min-height: 160px;
+  max-height: 100%;
+  width: auto;
+  max-width: 100%;
+  align-self: center;
+}
+@media (max-height: 700px) {
+  .trim-stage .trim-player { min-height: 120px; }
+}
+
+/* ---- 左栏：输出文件名 ---- */
+.trim-namebox {
+  display: flex; flex-direction: column; gap: 4px;
+  padding-top: 2px;
+}
+.trim-namebox-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 6px;
+  min-width: 0;
+}
+.trim-date-chip {
+  flex-shrink: 0; height: 19px; padding: 0 7px;
+  border: 1px solid var(--line-2); border-radius: 999px;
+  background: var(--surface); color: var(--tone-text);
+  font-size: 10px; font-weight: 600; letter-spacing: .02em; line-height: 1;
+  white-space: nowrap; cursor: pointer;
+  transition: background var(--dur-2), border-color var(--dur-2), color var(--dur-2);
+}
+.trim-date-chip:hover:not(:disabled) { background: var(--tone-soft); border-color: var(--tone-line); }
+.trim-date-chip:disabled { opacity: .45; cursor: not-allowed; }
+.trim-namefield {
+  display: flex; align-items: center; gap: 4px;
+  height: 32px; padding: 0 8px 0 9px; border-radius: 9px;
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--line);
+  transition: box-shadow var(--dur-2), background var(--dur-2);
+}
+.trim-namefield:focus-within {
+  box-shadow: inset 0 0 0 1px var(--tone-line), 0 0 0 3px var(--tone-soft);
+}
+.trim-namefield input[type="text"] {
+  flex: 1 1 auto; min-width: 0; height: 100%; padding: 0;
+  border: 0; border-radius: 0; background: transparent;
+  font-size: 11.5px; color: var(--text); outline: none; text-overflow: ellipsis;
+}
+.trim-namefield input[type="text"]::placeholder { color: var(--text-3); }
+.trim-namefield input[type="text"]:disabled { color: var(--text-3); opacity: .7; }
+.trim-ext-badge {
+  flex-shrink: 0; font-size: 10px; line-height: 1;
+  padding: 3px 6px; border-radius: 6px;
+  background: color-mix(in srgb, var(--text) 6%, transparent);
+  color: var(--text-3);
+  letter-spacing: .02em;
+}
+.trim-ext-badge.is-hidden { display: none; }
+
+/* ---- 画帧工具条：比主控制栏轻一档的单行小条 ---- */
+.trim-frame-bar {
+  flex-shrink: 0;
+  display: flex; align-items: center; justify-content: center; gap: 10px;
+  min-height: 34px; padding: 3px 10px;
+  border-radius: 10px;
+  background: var(--surface-2);
+  border: 1px solid var(--line-soft);
+}
+.trim-frame-group { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.trim-frame-sep { width: 1px; height: 18px; background: var(--line-2); flex-shrink: 0; }
+.trim-frame-btn {
+  height: 26px; padding: 0 11px; border-radius: 8px;
+  font-size: 11.5px; white-space: nowrap;
+}
+.trim-frame-bar .btn-soft {
+  height: 26px; padding: 0 11px; font-size: 11.5px; border-radius: 8px;
+}
+.trim-frame-btn:disabled { opacity: .45; cursor: not-allowed; }
+
+/* JPG | PNG 迷你分段切换 */
+.trim-fmt-seg {
+  display: inline-flex; align-items: center; gap: 1px;
+  padding: 1px; border-radius: 7px;
+  background: color-mix(in srgb, var(--text) 7%, transparent);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.trim-fmt-seg button {
+  height: 22px; min-width: 34px; padding: 0 7px;
+  border: 0; border-radius: 6px; background: transparent;
+  color: var(--text-3); font-size: 10px; font-weight: 700; letter-spacing: .04em;
+  cursor: pointer;
+  transition: background var(--dur-2), color var(--dur-2), box-shadow var(--dur-2);
+}
+.trim-fmt-seg button:hover:not(:disabled):not(.is-active) { color: var(--text-2); }
+.trim-fmt-seg button.is-active {
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: inset 0 0 0 1px var(--line-2), 0 1px 2px rgba(0, 0, 0, .06);
+}
+.trim-fmt-seg button:disabled { opacity: .5; cursor: not-allowed; }
+
+/* 已标记封面：浅紫高亮底 + 1px 描边 */
+.trim-cover-btn.is-marked {
+  background: var(--tone-soft);
+  color: var(--tone-text);
+  box-shadow: inset 0 0 0 1px var(--tone-line);
+  font-weight: 600;
+}
+.trim-cover-clear {
+  display: none; align-items: center; justify-content: center;
+  width: 15px; height: 15px; margin-left: 5px;
+  border-radius: 50%; font-size: 12px; line-height: 1;
+  color: var(--tone-text);
+  cursor: pointer;
+  transition: background var(--dur-1), color var(--dur-1);
+}
+.trim-cover-btn.is-marked .trim-cover-clear { display: inline-flex; }
+.trim-cover-clear:hover { background: color-mix(in srgb, var(--tone) 28%, transparent); color: var(--text); }
+
+/* 完成条右侧的轻量收起按钮 */
+.trim-done-close {
+  flex-shrink: 0; width: 20px; height: 20px; padding: 0;
+  display: inline-grid; place-items: center;
+  border: 0; border-radius: 6px; background: transparent;
+  color: inherit; opacity: .6; font-size: 15px; line-height: 1;
+  cursor: pointer;
+  transition: opacity var(--dur-2), background var(--dur-2);
+}
+.trim-done-close:hover { opacity: 1; background: color-mix(in srgb, var(--text) 8%, transparent); }
+
+/* 窄窗：工具条收紧，日期胶囊与输入框并排也不挤 */
+@media (max-width: 960px) {
+  .trim-frame-bar { gap: 6px; padding: 2px 6px; min-height: 30px; }
+  .trim-frame-btn, .trim-frame-bar .btn-soft { height: 24px; padding: 0 8px; font-size: 10.5px; }
+  .trim-fmt-seg button { height: 20px; min-width: 30px; font-size: 9.5px; }
+  .trim-namefield { height: 29px; }
+  .trim-namefield input[type="text"] { font-size: 11px; }
+  .trim-date-chip { height: 18px; font-size: 9.5px; padding: 0 6px; }
+}
+
+/* 深色：浅紫高亮 / 小徽标都用变量，只补两处对比度 */
+@media (prefers-color-scheme: dark) {
+  .trim-date-chip { background: var(--surface-2); }
+  .trim-cover-btn.is-marked { color: var(--tone-text); }
+  .trim-fmt-seg { background: rgba(255, 255, 255, .06); }
+  .trim-fmt-seg button.is-active { background: var(--surface); }
+}
+.trim-date-chip.is-hidden { display: none; }
+
+/* 窄窗 / 极矮窗兜底：旧版 @media 的宽度公式特异性更高，这里显式压回 16:9 反算 */
+@media (max-width: 960px) {
+  body.tab-trim .trim-stage .trim-player { width: auto; max-width: 100%; }
+}
+@media (max-height: 560px) {
+  .trim-stage .trim-player { min-height: 90px; }
+  .trim-stage { gap: 4px; padding: 6px 6px 4px; }
+}
+
+@media (max-height: 560px) {
+  .trim-stage { gap: 3px; padding: 5px 6px 4px; }
+  .trim-stage .trim-player { min-height: 64px; }
+  .trim-track { height: 32px; }
+  .trim-time-row, .trim-time-row.is-tight { height: 16px; }
+  .trim-controls .btn-soft, .trim-controls .btn-solid { height: 30px; font-size: 11.5px; }
+  .trim-frame-bar { min-height: 28px; padding: 1px 6px; }
+  .trim-frame-btn, .trim-frame-bar .btn-soft { height: 24px; }
+  .trim-done { padding: 5px 9px; }
+}

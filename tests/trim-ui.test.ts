@@ -6,6 +6,7 @@ import {
   defaultTrimOutDir,
   formatSpan,
   formatTimecode,
+  frameStepSeconds,
   joinPath,
   keyframeErrorText,
   keyframeJumpTolerance,
@@ -324,6 +325,26 @@ describe('快捷键映射', () => {
     expect(trimKeyAction({ key: 'ArrowRight' })).toBe('step-forward')
     expect(trimKeyAction({ key: 'ArrowLeft', shiftKey: true })).toBe('kf-prev')
     expect(trimKeyAction({ key: 'ArrowRight', shiftKey: true })).toBe('kf-next')
+  })
+
+  it(',/。 逐帧微调：一帧 = 1/fps，fps 未知按 30 兜底', () => {
+    expect(trimKeyAction({ key: ',' })).toBe('frame-back')
+    expect(trimKeyAction({ key: '.' })).toBe('frame-forward')
+    // 中文输入法下的全角逗号 / 句号也认
+    expect(trimKeyAction({ key: '，' })).toBe('frame-back')
+    expect(trimKeyAction({ key: '。' })).toBe('frame-forward')
+    expect(trimKeyAction({ key: ',', shiftKey: true })).toBe('frame-back')
+    expect(trimKeyAction({ key: '.', shiftKey: true })).toBe('frame-forward')
+    expect(trimKeyAction({ key: ',' }, { editable: true })).toBeNull()
+    expect(trimKeyAction({ key: '.' }, { editable: true })).toBeNull()
+    expect(trimKeyAction({ key: '.', ctrlKey: true })).toBeNull()
+
+    expect(frameStepSeconds(25)).toBeCloseTo(0.04, 6)
+    expect(frameStepSeconds(59.94)).toBeCloseTo(1 / 59.94, 6)
+    expect(frameStepSeconds(0)).toBeCloseTo(1 / 30, 6)
+    expect(frameStepSeconds(Number.NaN)).toBeCloseTo(1 / 30, 6)
+    // 一帧步进不会被四舍五入成 0
+    expect(frameStepSeconds(1000)).toBeGreaterThan(0)
   })
 
   it('空格播放/暂停，输入框里不抢键，带修饰键的组合键放过', () => {

@@ -346,6 +346,60 @@ export interface TrimStartPayload {
   outDir?: string
   /** 裁剪后按「模式 A」恢复拍摄日期；一期默认关，界面后续接入 */
   restoreDate?: boolean
+  /** 自定义输出文件名（不含扩展名）；留空保持 `<原名>_裁剪` */
+  customBaseName?: string
+  /** 相对原片时间轴的封面帧时间点（秒）；有效值时把这一帧无损写成成品的 attached_pic 封面 */
+  coverTimeSec?: number
+}
+
+/** 导出当前帧的图片格式：JPG 有损高质量（体积小），PNG 无损。 */
+export type ExportFrameFormat = 'jpg' | 'png'
+
+export interface ExportFramePayload {
+  /** 源视频绝对路径 */
+  src: string
+  /** 播放器当前时间点（秒），主进程会按片长钳位 */
+  timeSec: number
+  format: ExportFrameFormat
+  /** 输出目录；留空为原片同级的 `_裁剪` */
+  outDir?: string
+  /** 自定义文件名前缀（不含扩展名）；留空用原片名 */
+  customBaseName?: string
+}
+
+export interface ExportFrameResult {
+  ok: boolean
+  outputPath?: string
+  format: ExportFrameFormat
+  width?: number
+  height?: number
+  sizeBytes?: number
+  error?: string
+}
+
+export interface SetCoverPayload {
+  src: string
+  /** 要写成封面的那一帧（相对原片时间轴，秒） */
+  coverTimeSec: number
+  /** 输出目录；留空为原片同级的 `_裁剪` */
+  outDir?: string
+  customBaseName?: string
+  /** 默认 true：另存后按「模式 A」恢复拍摄日期 */
+  restoreDate?: boolean
+  /**
+   * true：直接改写当前视频的封面并原地保存（不改名、不新建子目录）。
+   * 默认 false，保持 1.2.8「仅设封面并另存」的行为。
+   */
+  inPlace?: boolean
+}
+
+export interface SetCoverResult {
+  ok: boolean
+  outputPath?: string
+  dateRestored?: boolean
+  /** 本次是否走了原地覆盖流程（成功时 outputPath 就是原视频路径） */
+  inPlace?: boolean
+  error?: string
 }
 
 export interface TrimStartResult {
@@ -390,5 +444,7 @@ export interface TrimKeyframesResult {
   duration: number
   /** 主视频轨的关键帧时间点（秒，升序） */
   keyframes: number[]
+  /** 拍摄日期前缀 `YYYYMMDD`：优先容器 creation_time，其次文件名 8 位日期，最后文件 mtime */
+  creationDatePrefix?: string
   error?: string
 }

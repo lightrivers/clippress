@@ -55,7 +55,11 @@ function toFileTime(dateMs: number): { dwLowDateTime: number; dwHighDateTime: nu
   }
 }
 
-async function setWindowsFileTimes(filePath: string, dateMs: number): Promise<{ ok: boolean; error: string }> {
+async function setWindowsFileTimes(
+  filePath: string,
+  modifyMs: number,
+  creationMs: number = modifyMs
+): Promise<{ ok: boolean; error: string }> {
   if (process.platform !== 'win32') return { ok: true, error: '' }
   try {
     const api = loadWindowsKoffi()
@@ -73,8 +77,9 @@ async function setWindowsFileTimes(filePath: string, dateMs: number): Promise<{ 
     if (handle === -1 || handle === 0xffffffffffffffff) {
       return { ok: false, error: 'CreateFileW 失败（无法取得文件写属性句柄）' }
     }
-    const ft = toFileTime(dateMs)
-    const ok: boolean = api.SetFileTime(handle, ft, null, ft)
+    const creationFt = toFileTime(creationMs)
+    const modifyFt = toFileTime(modifyMs)
+    const ok: boolean = api.SetFileTime(handle, creationFt, null, modifyFt)
     api.CloseHandle(handle)
     return ok ? { ok: true, error: '' } : { ok: false, error: 'SetFileTime 调用失败' }
   } catch (err) {
@@ -82,14 +87,19 @@ async function setWindowsFileTimes(filePath: string, dateMs: number): Promise<{ 
   }
 }
 
-function runSetFile(filePath: string, dateMs: number): Promise<{ ok: boolean; error: string }> {
+function runSetFile(
+  filePath: string,
+  modifyMs: number,
+  creationMs: number = modifyMs
+): Promise<{ ok: boolean; error: string }> {
   const setfile = '/usr/bin/SetFile'
   if (!fs.existsSync(setfile)) return Promise.resolve({ ok: true, error: '' })
-  const dateText = formatMacSetFile(dateMs)
+  const creationText = formatMacSetFile(creationMs)
+  const modifyText = formatMacSetFile(modifyMs)
   return new Promise((resolve) => {
     execFile(
       setfile,
-      ['-d', dateText, '-m', dateText, filePath],
+      ['-d', creationText, '-m', modifyText, filePath],
       { timeout: 30_000 },
       (err, _stdout, stderr) => {
         if (err) resolve({ ok: false, error: String(stderr || err.message).slice(-300) })
@@ -99,7 +109,11 @@ function runSetFile(filePath: string, dateMs: number): Promise<{ ok: boolean; er
   })
 }
 
-export async function syncFileTimes(filePath: string, dateMs: number): Promise<FileTimeSyncResult> {
+export async function syncFileTimes(
+  filePath: string,
+  dateMs: number,
+  creationMs: number = dateMs
+): Promise<FileTimeSyncResult> {
   const p = path.resolve(filePath)
   const ts = dateMs / 1000
   let modifyOk = true
@@ -113,11 +127,11 @@ export async function syncFileTimes(filePath: string, dateMs: number): Promise<F
 
   let creationOk = false
   if (process.platform === 'win32') {
-    const res = await setWindowsFileTimes(p, dateMs)
+    const res = await setWindowsFileTimes(p, dateMs, creationMs)
     creationOk = res.ok
     if (res.error) error = error ? `${error}；${res.error}` : res.error
   } else {
-    const res = await runSetFile(p, dateMs)
+    const res = await runSetFile(p, dateMs, creationMs)
     creationOk = res.ok
     if (res.error) error = error ? `${error}；${res.error}` : res.error
     // On mac without SetFile we can still consider the filesystem layer synced.
@@ -142,6 +156,48 @@ export async function syncFileTimes(filePath: string, dateMs: number): Promise<F
     error,
     ctime,
     mtime
+  }
+}
+
+/* --------------------------------------------------------------------------
+   Windows 资源管理器缩略图缓存失效
+   -------------------------------------------------------------------------- */
+
+let shell32Notify: any = null
+
+/**
+ * 加载 shell32 的 SHChangeNotify。失败直接抛给调用方（外层静默忽略），
+ * 绝不因为“通知资源管理器”这种锦上添花的事影响已经写好的封面。
+ */
+function loadShellNotify(): any {
+  if (shell32Notify) return shell32Notify
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const koffi = require('koffi') as KoffiApi
+  const shell32 = koffi.load('shell32.dll')
+  shell32Notify = shell32.func(
+    'void __stdcall SHChangeNotify(int32_t wEventId, uint32_t uFlags, const char16_t *dwItem1, const char16_t *dwItem2)'
+  )
+  return shell32Notify
+}
+
+const SHCNE_UPDATEITEM = 0x00002000
+/** SHCNF_PATHW（0x0005）：dwItem1 是宽字符路径。 */
+const SHCNF_PATHW = 0x0005
+
+/**
+ * 通知 Windows 资源管理器「这个文件已经变了」，让它立刻丢掉旧的缩略图缓存条目。
+ *
+ * 原地替换视频后即使已经微调了 mtime，资源管理器的缩略图缓存有时仍会滞后；
+ * 这里再主动发一次 SHCNE_UPDATEITEM（配合 SHCNF_PATHW）双保险。
+ * 非 Windows 平台是空操作；任何调用失败都静默忽略。
+ */
+export function notifyShellFileUpdated(filePath: string): void {
+  if (process.platform !== 'win32') return
+  try {
+    const notify = loadShellNotify()
+    notify(SHCNE_UPDATEITEM, SHCNF_PATHW, path.resolve(filePath), null)
+  } catch {
+    /* 缩略图缓存通知失败不影响封面写入结果 */
   }
 }
 

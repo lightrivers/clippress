@@ -28,6 +28,8 @@ export const IPC = {
   trimKeyframes: 'trim:keyframes',
   startTrim: 'trim:start',
   stopTrim: 'trim:stop',
+  exportTrimFrame: 'trim:exportFrame',
+  setTrimCover: 'trim:setCover',
   trimProgress: 'trim:progress',
   trimFinished: 'trim:finished',
   openOutput: 'shell:open-output',

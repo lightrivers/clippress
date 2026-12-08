@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import {
   SHANGHAI,
   UTC,
+  creationDatePrefix,
   directorySourceDate,
   filenameDateTime,
   formatAppleTag,
@@ -229,3 +230,33 @@ describe('内部日期与权威优先级', () => {
 })
 
 
+
+describe('拍摄日期前缀 creationDatePrefix（输出文件名胶囊用）', () => {
+  it('优先容器日期：creation_time 的东八区日期', () => {
+    const probe = makeProbe()
+    expect(creationDatePrefix(probe, path.join(os.tmpdir(), 'whatever.mp4'))).toBe('20261124')
+  })
+
+  it('容器日期缺失时用文件名里的 8 位日期', () => {
+    const file = tempFile('20251203_晨跑.mp4')
+    const probe = makeProbe({ formatTags: {} })
+    probe.streams = probe.streams.map((s) => ({ ...s, tags: {} }))
+    expect(creationDatePrefix(probe, file)).toBe('20251203')
+  })
+
+  it('文件名带完整时间戳时也取日期（跨日边界按东八区）', () => {
+    const file = tempFile('DJI_20261124163910_0002_D.MP4')
+    const probe = makeProbe({ formatTags: {} })
+    probe.streams = probe.streams.map((s) => ({ ...s, tags: {} }))
+    expect(creationDatePrefix(probe, file)).toBe('20261124')
+  })
+
+  it('都没有时退回文件修改时间', () => {
+    const file = tempFile('clip.mp4')
+    const stamp = zonedEpoch(2026, 1, 2, 3, 4, 5, 0, SHANGHAI)
+    fs.utimesSync(file, new Date(stamp), new Date(stamp))
+    const probe = makeProbe({ formatTags: {} })
+    probe.streams = probe.streams.map((s) => ({ ...s, tags: {} }))
+    expect(creationDatePrefix(probe, file)).toBe('20260102')
+  })
+})
