@@ -425,3 +425,42 @@ export function trimStartBlocker(input: TrimGateInput): string {
 export function snapLabel(snap: TrimSnap): string {
   return snap === 'next' ? '向后吸附（丢掉入点前的画面）' : '向前吸附（多留一点画面）'
 }
+
+export interface TrimPlaybackErrorInput {
+  errorCode?: number | null
+  errorMessage?: string
+  codec?: string
+  bitDepth?: number
+  previewError?: string
+  noVideoTrack?: boolean
+}
+
+/**
+ * 播放器加载/解码失败时的人话诊断文案（仅说明真实故障原因，不误报 dev 模式或 file:// 拦截）。
+ */
+export function formatTrimPlaybackError(input: TrimPlaybackErrorInput): string {
+  const codec = String(input.codec ?? '').trim()
+  const bitText = input.bitDepth && input.bitDepth > 8 ? ` ${input.bitDepth}bit` : ''
+  const codecTag = codec ? `${codec.toUpperCase()}${bitText}` : ''
+  const previewErr = String(input.previewError ?? '').trim()
+  const rawMsg = String(input.errorMessage ?? '').trim()
+
+  if (previewErr) {
+    return `播放器无法直接播放${codecTag ? `（${codecTag}）` : ''}，生成兼容预览也失败：${previewErr}（仍可设点与裁剪）`
+  }
+  if (input.noVideoTrack) {
+    return `当前视频编码${codecTag ? `（${codecTag}）` : ''}在内置播放器下无视频画面；仍可设点与无损裁剪`
+  }
+  switch (input.errorCode) {
+    case 1:
+      return '播放器加载被中断，请重新选中该视频重试'
+    case 2:
+      return '读取本地视频文件失败（文件可能已被移动、断开或无读取权限）'
+    case 3:
+      return `视频解码失败${codecTag ? `（${codecTag}）` : ''}，仍可设点与无损裁剪`
+    case 4:
+      return `内置播放器不支持该视频格式或编码${codecTag ? `（${codecTag}）` : ''}${rawMsg ? `：${rawMsg}` : ''}；仍可设点与无损裁剪`
+    default:
+      return `播放器未能打开这个视频${rawMsg ? `（${rawMsg}）` : ''}；设点与裁剪不受影响`
+  }
+}

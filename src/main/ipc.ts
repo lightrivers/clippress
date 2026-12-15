@@ -30,7 +30,8 @@ import type {
   ExportFramePayload,
   ExportFrameResult,
   SetCoverPayload,
-  SetCoverResult
+  SetCoverResult,
+  TrimPlaybackPreviewResult
 } from '../shared/types'
 import { IPC } from '../shared/ipc'
 import type { ToolPaths } from '../core/tools'
@@ -50,6 +51,7 @@ import { probeMedia } from '../core/probe'
 import { listKeyframes } from '../core/keyframes'
 import { buildTrimOutputPath, mainVideoStreamIndex, trimFile } from '../core/trim'
 import { exportVideoFrame, setVideoCover } from '../core/trim-frame'
+import { createTrimPreview } from '../core/trim-preview'
 import { modeADateRestore } from '../core/trim-date'
 import { creationDatePrefix, directorySourceDate, formatShanghai } from '../core/dates'
 import {
@@ -80,6 +82,7 @@ let compressAbort: AbortController | null = null
 let recoveryAbort: AbortController | null = null
 let sampleAbort: AbortController | null = null
 let trimAbort: AbortController | null = null
+let trimPreviewAbort: AbortController | null = null
 
 function send(channel: string, payload: unknown): void {
   if (ctx && !ctx.win.isDestroyed()) ctx.win.webContents.send(channel, payload)
@@ -868,6 +871,48 @@ export function registerIpc(context: Context): void {
     }
   )
 
+  ipcMain.handle(
+    IPC.createTrimPreview,
+    async (_event, src: string): Promise<TrimPlaybackPreviewResult> => {
+      const filePath = String(src ?? '').trim()
+      if (!filePath) {
+        return { ok: false, previewPath: '', cached: false, error: '没有指定要预览的视频' }
+      }
+      trimPreviewAbort?.abort()
+      const abort = new AbortController()
+      trimPreviewAbort = abort
+
+      const snapshot = await context.whenFfmpegReady()
+      const blocked = commandBlockReason(snapshot.status)
+      if (blocked) {
+        if (trimPreviewAbort === abort) trimPreviewAbort = null
+        return { ok: false, previewPath: '', cached: false, error: blocked }
+      }
+      try {
+        return await createTrimPreview({
+          src: filePath,
+          tools: snapshot.tools,
+          signal: abort.signal
+        })
+      } catch (err) {
+        return {
+          ok: false,
+          previewPath: '',
+          cached: false,
+          error: (err as Error).message
+        }
+      } finally {
+        if (trimPreviewAbort === abort) trimPreviewAbort = null
+      }
+    }
+  )
+
+  ipcMain.handle(IPC.cancelTrimPreview, async () => {
+    trimPreviewAbort?.abort()
+    trimPreviewAbort = null
+    return undefined
+  })
+
   ipcMain.handle(IPC.listSources, async (_event, dir: string, recursive: boolean): Promise<SourceCandidate[]> => {
     const files = iterVideoFiles(dir, recursive, RECOVER_EXTS)
     const tools = await context.tools()
@@ -932,6 +977,7 @@ export function abortAllJobs(): void {
   recoveryAbort?.abort()
   sampleAbort?.abort()
   trimAbort?.abort()
+  trimPreviewAbort?.abort()
 }
 
 /**

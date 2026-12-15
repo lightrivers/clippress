@@ -29,7 +29,8 @@ import type {
   ExportFramePayload,
   ExportFrameResult,
   SetCoverPayload,
-  SetCoverResult
+  SetCoverResult,
+  TrimPlaybackPreviewResult
 } from './types'
 
 export interface ClipPressApi {
@@ -40,9 +41,11 @@ export interface ClipPressApi {
   probeFiles(paths: string[]): Promise<CompressItem[]>
   getPathForFile(file: File): string
   /**
-   * 本地绝对路径 → `file://` URL（`<video src>` 用）。
-   * contextIsolation 下渲染进程没有 node:url，只能由 preload 暴露，绝不为此关掉安全开关。
+   * 本地绝对路径 → 自定义媒体协议 URL（`<video src>` 用）。
+   * dev 与正式包统一走主进程 `clippress-media://`，支持完整 HTTP Range 与特殊字符路径。
    */
+  pathToMediaURL(filePath: string, cacheBust?: number): string
+  /** 保留旧别名以兼容外部调用/类型。 */
   pathToFileURL(filePath: string): string
   saveSettings(settings: Partial<AppSettings>): Promise<AppSettings>
   savePresets(presets: Preset[]): Promise<Preset[]>
@@ -68,6 +71,9 @@ export interface ClipPressApi {
   exportTrimFrame(payload: ExportFramePayload): Promise<ExportFrameResult>
   /** 把当前帧写成封面：默认另存，`inPlace: true` 时原地改写当前视频（不改名、保留拍摄日期） */
   setTrimCover(payload: SetCoverPayload): Promise<SetCoverResult>
+  /** 为播放器无法直接解码的视频按需生成轻量 H.264 兼容预览文件 */
+  createTrimPreview(src: string): Promise<TrimPlaybackPreviewResult>
+  cancelTrimPreview(): Promise<void>
   onTrimProgress(cb: (event: TrimProgressEvent) => void): () => void
   onTrimFinished(cb: (event: TrimFinishedPayload) => void): () => void
   openOutput(request: OpenFolderRequest): Promise<void>

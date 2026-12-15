@@ -51,6 +51,7 @@ import { formatThreeLayerPreview, parseSmartDateInput } from '../shared/smart-da
 import {
   clampSeconds,
   formatTimecode,
+  formatTrimPlaybackError,
   frameStepSeconds,
   keyframeErrorText,
   keyframeJumpTolerance,
@@ -326,7 +327,14 @@ interface TrimState {
   error: string
   /** 最近一次成功的成品路径（「打开输出文件夹」用） */
   lastOutPath: string
+  /** 播放器加载/回退预览会话序号，防止快速切视频时过期回调覆盖当前状态 */
+  playbackReqId: number
+  usingPreview: boolean
+  previewPath: string
+  previewGenerating: boolean
 }
+
+const DEFAULT_TRIM_EMPTY_TEXT = '选中左侧一条视频，画面会出现在这里'
 
 /** 导出格式的记忆键（localStorage）：跨启动保持上次选的 JPG / PNG。 */
 const FRAME_FORMAT_KEY = 'clippress.trimFrameFormat'
@@ -353,7 +361,11 @@ const trim: TrimState = {
   percent: 0,
   finished: null,
   error: '',
-  lastOutPath: ''
+  lastOutPath: '',
+  playbackReqId: 0,
+  usingPreview: false,
+  previewPath: '',
+  previewGenerating: false
 }
 
 function currentPreset(): Preset {
@@ -2106,9 +2118,8 @@ async function setTrimCoverNow(): Promise<void> {
 function reloadTrimVideoAfterCover(sourcePath: string, atSec: number, resume: boolean): void {
   const video = $.trimVideo
   try {
-    const base = api.pathToFileURL(sourcePath)
-    const sep = base.includes('?') ? '&' : '?'
-    video.src = `${base}${sep}v=${Date.now()}`
+    const mediaTarget = trim.usingPreview && trim.previewPath ? trim.previewPath : sourcePath
+    video.src = api.pathToMediaURL(mediaTarget, Date.now())
     video.load()
   } catch (err) {
     trim.error = `播放器重新加载失败：${(err as Error).message}`
@@ -2340,7 +2351,7 @@ function renderTrimStage(): void {
   if (item) {
     $.trimPlayerTag.textContent = `${item.name} · ${item.width}×${item.height} · ${Math.round(
       item.fps
-    )}fps · ${formatMB(sizeMB(item.size))}`
+    )}fps · ${formatMB(sizeMB(item.size))}${trim.usingPreview ? ' · 兼容预览' : ''}`
   } else {
     $.trimPlayerTag.textContent = '—'
   }
@@ -2391,9 +2402,15 @@ function updateTrimControls(): void {
   } else if (blocker) {
     text = blocker
   } else if (trimSelected()) {
-    text = trim.keyframes.length
-      ? `关键帧 ${trim.keyframes.length} 个 · 拖动起点 / 终点调整保留段，松手自动对齐`
-      : '拖动起点 / 终点调整保留段，松手自动对齐'
+    if (trim.previewGenerating) {
+      text = '正在为当前视频生成兼容预览画面（设点与裁剪仍无损处理原片）…'
+    } else if (trim.usingPreview) {
+      text = '已启用兼容预览画面 · 设点与裁剪仍无损处理原片'
+    } else {
+      text = trim.keyframes.length
+        ? `关键帧 ${trim.keyframes.length} 个 · 拖动起点 / 终点调整保留段，松手自动对齐`
+        : '拖动起点 / 终点调整保留段，松手自动对齐'
+    }
   }
   $.trimHint.textContent = text
   $.trimHint.title = text
@@ -2564,14 +2581,98 @@ function toggleTrimPlay(): void {
   renderTrimStage()
 }
 
+function setTrimPlayerEmptyText(text: string): void {
+  const span = $.trimPlayerEmpty.querySelector('span')
+  if (span) span.textContent = text
+  else $.trimPlayerEmpty.textContent = text
+}
+
+function clearTrimVideoElement(): void {
+  const video = $.trimVideo
+  video.pause()
+  video.removeAttribute('src')
+  video.load()
+}
+
+async function fallbackToTrimPreview(
+  item: CompressItem,
+  diag: { noVideoTrack?: boolean; errorCode?: number | null; errorMessage?: string }
+): Promise<void> {
+  if (trim.usingPreview || trim.previewGenerating) {
+    const msg = formatTrimPlaybackError({
+      ...diag,
+      codec: item.codec,
+      bitDepth: item.bitDepth
+    })
+    trim.error = msg
+    setTrimPlayerEmptyText(msg)
+    $.trimPlayerEmpty.classList.remove('is-hidden')
+    updateTrimControls()
+    return
+  }
+
+  const reqId = trim.playbackReqId
+  trim.previewGenerating = true
+  trim.error = ''
+  clearTrimVideoElement()
+  setTrimPlayerEmptyText('该视频编码不支持直接播放，正在生成兼容预览…')
+  $.trimPlayerEmpty.classList.remove('is-hidden')
+  updateTrimControls()
+
+  let res: Awaited<ReturnType<typeof api.createTrimPreview>>
+  try {
+    res = await api.createTrimPreview(item.path)
+  } catch (err) {
+    res = { ok: false, previewPath: '', cached: false, error: (err as Error).message }
+  }
+
+  if (reqId !== trim.playbackReqId || trim.selectedId !== item.id) return
+  trim.previewGenerating = false
+
+  if (res.ok && res.previewPath) {
+    trim.usingPreview = true
+    trim.previewPath = res.previewPath
+    trim.error = ''
+    setTrimPlayerEmptyText('正在加载兼容预览画面…')
+    $.trimVideo.src = api.pathToMediaURL(res.previewPath)
+    $.trimVideo.load()
+    renderTrimStage()
+    return
+  }
+
+  if (res.stopped) return
+  const msg = formatTrimPlaybackError({
+    ...diag,
+    codec: item.codec,
+    bitDepth: item.bitDepth,
+    previewError: res.error || '未能生成兼容预览'
+  })
+  trim.error = msg
+  setTrimPlayerEmptyText(msg)
+  $.trimPlayerEmpty.classList.remove('is-hidden')
+  updateTrimControls()
+}
+
 function loadTrimVideo(item: CompressItem): void {
   const video = $.trimVideo
+  trim.playbackReqId += 1
+  trim.usingPreview = false
+  trim.previewPath = ''
+  trim.previewGenerating = false
+  void api.cancelTrimPreview()
+  setTrimPlayerEmptyText('正在加载视频画面…')
   $.trimPlayerEmpty.classList.add('is-hidden')
   try {
-    video.src = api.pathToFileURL(item.path)
+    video.src = api.pathToMediaURL(item.path)
     video.load()
   } catch (err) {
-    trim.error = `播放器打不开这个文件：${(err as Error).message}`
+    const msg = formatTrimPlaybackError({
+      errorMessage: (err as Error).message,
+      codec: item.codec,
+      bitDepth: item.bitDepth
+    })
+    trim.error = msg
+    setTrimPlayerEmptyText(msg)
     $.trimPlayerEmpty.classList.remove('is-hidden')
   }
 }
@@ -2960,9 +3061,13 @@ function bindTrimEvents(): void {
     trim.customBaseName = ''
     trim.creationPrefix = ''
     trim.coverMarkSec = null
-    $.trimVideo.pause()
-    $.trimVideo.removeAttribute('src')
-    $.trimVideo.load()
+    trim.playbackReqId += 1
+    trim.usingPreview = false
+    trim.previewPath = ''
+    trim.previewGenerating = false
+    void api.cancelTrimPreview()
+    clearTrimVideoElement()
+    setTrimPlayerEmptyText(DEFAULT_TRIM_EMPTY_TEXT)
     $.trimPlayerEmpty.classList.remove('is-hidden')
     hideTrimDone()
     renderTrimList()
@@ -3039,6 +3144,12 @@ function bindTrimEvents(): void {
   el<HTMLButtonElement>('b-trim-open-folder').addEventListener('click', openTrimOutput)
 
   $.trimVideo.addEventListener('loadedmetadata', () => {
+    const selected = trimSelected()
+    if (selected && selected.width > 0 && $.trimVideo.videoWidth === 0) {
+      void fallbackToTrimPreview(selected, { noVideoTrack: true })
+      return
+    }
+    setTrimPlayerEmptyText(DEFAULT_TRIM_EMPTY_TEXT)
     $.trimPlayerEmpty.classList.add('is-hidden')
     const mediaDuration = Number($.trimVideo.duration)
     if (!(trim.duration > 0) && Number.isFinite(mediaDuration)) trim.duration = mediaDuration
@@ -3053,11 +3164,26 @@ function bindTrimEvents(): void {
     $.trimPlay.textContent = '▶ 播放'
   })
   $.trimVideo.addEventListener('error', () => {
-    // 原地设封面时会主动摘掉 src 释放文件锁，这段空窗期的 error 不是真的播放失败
-    if (trim.settingCover) return
+    // 原地设封面或主动清空 src 期间没有媒体源，这段空窗期不是真的播放失败
+    if (trim.settingCover || !$.trimVideo.getAttribute('src')) return
+    const selected = trimSelected()
+    const mediaErr = $.trimVideo.error
+    const diag = {
+      errorCode: mediaErr?.code ?? null,
+      errorMessage: mediaErr?.message ?? ''
+    }
+    if (selected && !trim.usingPreview && !trim.previewGenerating) {
+      void fallbackToTrimPreview(selected, diag)
+      return
+    }
+    const msg = formatTrimPlaybackError({
+      ...diag,
+      codec: selected?.codec,
+      bitDepth: selected?.bitDepth
+    })
+    setTrimPlayerEmptyText(msg)
     $.trimPlayerEmpty.classList.remove('is-hidden')
-    trim.error =
-      '播放器加载不了这个本地文件（开发服务器模式下 Chromium 会拦截 file:// 视频，请用 npm run build 后的正式包测试播放器；设点与裁剪不受影响）'
+    trim.error = msg
     updateTrimControls()
   })
   bindTrimTimeline()

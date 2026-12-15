@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import { pathToFileURL as toFileURL } from 'node:url'
 import type { ClipPressApi } from '../shared/api'
 import { IPC } from '../shared/ipc'
+import { buildMediaURL } from '../shared/media-url'
 import type {
   AppSettings,
   CompressParams,
@@ -40,7 +41,8 @@ const api: ClipPressApi = {
     ipcRenderer.invoke(IPC.scanPaths, paths, recursive),
   probeFiles: (paths: string[]) => ipcRenderer.invoke(IPC.probeFiles, paths),
   getPathForFile: (file: File) => webUtils.getPathForFile(file),
-  // 裁剪页要把本地视频喂给 <video>：只用 file:// URL，不开放 node 集成、不改 webSecurity。
+  // 裁剪页统一走主进程自定义协议 clippress-media://（dev 与正式包一致，带完整 Range 支持），不改 webSecurity。
+  pathToMediaURL: (filePath: string, cacheBust?: number) => buildMediaURL(filePath, cacheBust),
   pathToFileURL: (filePath: string) => toFileURL(String(filePath ?? '')).href,
   saveSettings: (settings: Partial<AppSettings>) =>
     ipcRenderer.invoke(IPC.saveSettings, settings),
@@ -93,6 +95,8 @@ const api: ClipPressApi = {
     ipcRenderer.invoke(IPC.exportTrimFrame, payload),
   setTrimCover: (payload: SetCoverPayload): Promise<SetCoverResult> =>
     ipcRenderer.invoke(IPC.setTrimCover, payload),
+  createTrimPreview: (src: string) => ipcRenderer.invoke(IPC.createTrimPreview, src),
+  cancelTrimPreview: () => ipcRenderer.invoke(IPC.cancelTrimPreview),
   onTrimProgress: (cb: (event: TrimProgressEvent) => void) => {
     const listener = (_: unknown, event: TrimProgressEvent): void => cb(event)
     ipcRenderer.on(IPC.trimProgress, listener)

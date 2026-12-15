@@ -448,3 +448,11 @@ export interface TrimKeyframesResult {
   creationDatePrefix?: string
   error?: string
 }
+
+export interface TrimPlaybackPreviewResult {
+  ok: boolean
+  previewPath: string
+  cached: boolean
+  stopped?: boolean
+  error?: string
+}

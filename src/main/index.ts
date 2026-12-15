@@ -5,6 +5,8 @@ import type { MenuItemConstructorOptions } from 'electron'
 import { createFfmpegRuntime } from './ffmpeg-runtime'
 import type { LocateEnv } from './ffmpeg-locator'
 import { abortAllJobs, pushFfmpegStatus, pushGpuInfo, registerIpc } from './ipc'
+import { registerMediaProtocol, registerMediaScheme } from './media-protocol'
+import { cleanupPreviewCache } from '../core/trim-preview'
 import { Store } from './store'
 import { attachRendererTiming, markStartup } from './startup-timing'
 import { IPC } from '../shared/ipc'
@@ -13,6 +15,7 @@ const APP_ID = 'io.github.lightrivers.clippress'
 
 markStartup('main:module-load')
 
+registerMediaScheme()
 app.setName('ClipPress')
 app.setAppUserModelId(APP_ID)
 
@@ -297,6 +300,7 @@ if (!gotLock) {
 
   app.whenReady().then(async () => {
     markStartup('app:ready')
+    registerMediaProtocol()
     buildMenu()
     await createWindow()
     markStartup('window:create-done')
@@ -307,6 +311,7 @@ if (!gotLock) {
 
   app.on('before-quit', () => {
     abortAllJobs()
+    cleanupPreviewCache()
   })
 
   app.on('window-all-closed', () => {

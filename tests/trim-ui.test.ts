@@ -6,6 +6,7 @@ import {
   defaultTrimOutDir,
   formatSpan,
   formatTimecode,
+  formatTrimPlaybackError,
   frameStepSeconds,
   joinPath,
   keyframeErrorText,
@@ -441,5 +442,22 @@ describe('开始裁剪按钮的禁用原因', () => {
   it('吸附方向有对应的大白话标签', () => {
     expect(snapLabel('prev')).toContain('向前吸附')
     expect(snapLabel('next')).toContain('向后吸附')
+  })
+
+  it('播放器错误诊断按真实原因归因，不再误报 dev 模式或 file:// 拦截', () => {
+    const cases = [
+      formatTrimPlaybackError({ errorCode: 2 }),
+      formatTrimPlaybackError({ errorCode: 3, codec: 'hevc', bitDepth: 10 }),
+      formatTrimPlaybackError({ errorCode: 4, codec: 'mpeg2video', errorMessage: 'open failed' }),
+      formatTrimPlaybackError({ noVideoTrack: true, codec: 'hevc', bitDepth: 10 }),
+      formatTrimPlaybackError({ codec: 'hevc', bitDepth: 10, previewError: '原视频文件不存在' })
+    ]
+    for (const msg of cases) {
+      expect(msg).not.toContain('开发服务器模式')
+      expect(msg).not.toContain('file://')
+      expect(msg).not.toContain('npm run build')
+    }
+    expect(cases[1]).toContain('HEVC 10bit')
+    expect(cases[4]).toContain('原视频文件不存在')
   })
 })

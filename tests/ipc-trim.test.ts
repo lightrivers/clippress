@@ -36,15 +36,22 @@ vi.mock('../src/core/trim-frame', () => ({
   setVideoCover: vi.fn()
 }))
 
+vi.mock('../src/core/trim-preview', () => ({
+  createTrimPreview: vi.fn(),
+  cleanupPreviewCache: vi.fn()
+}))
+
 import type { TrimResult } from '../src/core/trim'
 import { trimFile } from '../src/core/trim'
 import { exportVideoFrame, setVideoCover } from '../src/core/trim-frame'
+import { createTrimPreview } from '../src/core/trim-preview'
 import { registerIpc } from '../src/main/ipc'
 import { IPC } from '../src/shared/ipc'
 
 const mockedTrimFile = vi.mocked(trimFile)
 const mockedExportFrame = vi.mocked(exportVideoFrame)
 const mockedSetCover = vi.mocked(setVideoCover)
+const mockedCreatePreview = vi.mocked(createTrimPreview)
 
 const tempDirs: string[] = []
 function tempDir(): string {
@@ -347,5 +354,38 @@ describe('裁剪 IPC 通道', () => {
     expect(passed.inPlace).toBe(false)
     // 日期恢复钩子由主进程注入（带 fileTimes），封面重封装才不会丢系统时间同步
     expect(passed.dateRestore).toBeTruthy()
+  })
+
+  it('兼容预览：注册 createTrimPreview / cancelTrimPreview 通道并校验空路径与传递 AbortSignal', async () => {
+    expect(handlers.has(IPC.createTrimPreview)).toBe(true)
+    expect(handlers.has(IPC.cancelTrimPreview)).toBe(true)
+
+    expect(await invoke(IPC.createTrimPreview, '  ')).toEqual({
+      ok: false,
+      previewPath: '',
+      cached: false,
+      error: '没有指定要预览的视频'
+    })
+    expect(mockedCreatePreview).not.toHaveBeenCalled()
+
+    mockedCreatePreview.mockResolvedValue({
+      ok: true,
+      previewPath: 'C:\\tmp\\preview.mp4',
+      cached: false
+    })
+    const res = await invoke(IPC.createTrimPreview, 'D:\\in\\hevc.mp4')
+    expect(res).toEqual({
+      ok: true,
+      previewPath: 'C:\\tmp\\preview.mp4',
+      cached: false
+    })
+    expect(mockedCreatePreview).toHaveBeenCalledWith(
+      expect.objectContaining({
+        src: 'D:\\in\\hevc.mp4',
+        tools: { ffmpeg: 'ffmpeg-bin', ffprobe: 'ffprobe-bin' },
+        signal: expect.any(AbortSignal)
+      })
+    )
+    await expect(invoke(IPC.cancelTrimPreview)).resolves.toBeUndefined()
   })
 })

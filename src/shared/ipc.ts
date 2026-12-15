@@ -30,6 +30,8 @@ export const IPC = {
   stopTrim: 'trim:stop',
   exportTrimFrame: 'trim:exportFrame',
   setTrimCover: 'trim:setCover',
+  createTrimPreview: 'trim:createPreview',
+  cancelTrimPreview: 'trim:cancelPreview',
   trimProgress: 'trim:progress',
   trimFinished: 'trim:finished',
   openOutput: 'shell:open-output',
