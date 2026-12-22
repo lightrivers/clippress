@@ -17,7 +17,7 @@
  *   --help
  *
  * 来源：
- *   Windows  优先复制本机 D:\AIWorkSpace\tools\ffmpeg\bin
+ *   Windows  优先复制本机 D:\AIWorkSpace\Main\tools\ffmpeg\bin
  *            （可用 CLIPPRESS_FFMPEG_DIR 覆盖），否则下载 BtbN GPL 静态包。
  *   macOS    下载 https://ffmpeg.martin-riedl.de/redirect/latest/macos/<arch>/release
  *
@@ -40,11 +40,11 @@ const OUT_DIR = path.join(ROOT, 'resources', 'bin')
 // Windows：本机优先复制的候选目录（按顺序）
 const WIN_LOCAL_DIRS = [
   process.env.CLIPPRESS_FFMPEG_DIR,
-  'D:\\AIWorkSpace\\tools\\ffmpeg\\bin'
+  'D:\\AIWorkSpace\\Main\\tools\\ffmpeg\\bin'
 ].filter(Boolean)
 
 // Windows：本地缺失时，在 tools\opt 下扫描 ffmpeg*\bin 作为兜底
-const WIN_LOCAL_SCAN_ROOT = 'D:\\AIWorkSpace\\tools'
+const WIN_LOCAL_SCAN_ROOT = 'D:\\AIWorkSpace\\Main\\tools'
 
 // BtbN 的 GPL 静态包（含 libx265，10bit 编码可用）
 const BTBN_WIN64_GPL_URL =
