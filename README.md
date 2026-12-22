@@ -6,7 +6,7 @@
 ![Version](https://img.shields.io/badge/version-1.2.9-5B4BDB)
 ![平台](https://img.shields.io/badge/platform-Windows%20%7C%20macOS-2F4A38)
 ![Electron](https://img.shields.io/badge/Electron-45-47848F)
-![License](https://img.shields.io/badge/license-MIT-E7D8BC)
+![License](https://img.shields.io/badge/license-MITNC--1.0-E7D8BC)
 
 [**下载安装包 (Releases)**](../../releases) · [快速上手](#使用流程) · [三层日期恢复](#三层拍摄日期零丢失恢复) · [English](#english)
 
@@ -196,7 +196,7 @@ npm run dist:mac       # macOS arm64 / x64 dmg
 
 - 安装包通过 `electron-builder` 的 `extraResources` 将 `resources/bin/` 映射为应用内 `bin/`，运行时直接从 `process.resourcesPath/bin` 加载，**用户无需自备 FFmpeg**。
 - 二进制来源：Windows 默认优先复用环境变量或本地预设路径中的官方静态构建，未命中时自动下载 [BtbN/FFmpeg-Builds](https://github.com/BtbN/FFmpeg-Builds) 的 **win64 GPL 静态包**；macOS 下载 [martin-riedl FFmpeg builds](https://ffmpeg.martin-riedl.de/) 的 arm64 / amd64 静态包。
-- **GPL 合规**：内置 FFmpeg 为 GPL 构建（含 `libx265` 等组件），因此**分发的安装包整体须遵守 GPL 相应义务**。ClipPress 自身源码以 MIT 许可（见 [LICENSE](LICENSE)），仅以独立进程调用 FFmpeg，不修改其源码。
+- **GPL 合规**：内置 FFmpeg 为 GPL 构建（含 `libx265` 等组件），因此**分发的安装包整体须遵守 GPL 相应义务**。ClipPress 自身源码以 MITNC-1.0 许可（见 [LICENSE](LICENSE)），仅以独立进程调用 FFmpeg，不修改其源码。
 
 ## 目录结构
 
@@ -253,6 +253,6 @@ npm run dist:win                                   # or dist:mac on macOS
 
 ## License
 
-[MIT](LICENSE) © lightrivers
+[MITNC-1.0](LICENSE) © lightrivers
 
 内置 FFmpeg 二进制为 GPL 许可，详见上文「FFmpeg 内置与 GPL 说明」。
