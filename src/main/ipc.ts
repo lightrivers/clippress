@@ -80,6 +80,20 @@ function send(channel: string, payload: unknown): void {
   if (ctx && !ctx.win.isDestroyed()) ctx.win.webContents.send(channel, payload)
 }
 
+/** 把 core 层返回的 timeSync（可能是空对象）归一成 IPC 载荷里的显式结果。 */
+function timeSyncSummary(value: unknown): { ok: boolean; error: string } | undefined {
+  if (!value || typeof value !== 'object' || !('ok' in value)) return undefined
+  const record = value as { ok?: unknown; error?: unknown }
+  return { ok: Boolean(record.ok), error: String(record.error ?? '') }
+}
+
+/** 系统时间同步失败时生成逐条警告；失败任务同时计入 fail，绝不静默当成功。 */
+function dateSyncWarning(name: string, value: unknown): string | null {
+  const summary = timeSyncSummary(value)
+  if (!summary || summary.ok) return null
+  return `${name}：文件系统拍摄日期同步失败${summary.error ? `：${summary.error}` : ''}`
+}
+
 function hashPath(filePath: string): string {
   let h = 2166136261
   for (let i = 0; i < filePath.length; i++) {
@@ -381,94 +395,111 @@ export function registerIpc(context: Context): void {
     let stopped = false
     const outputDirs = new Set<string>()
     const errors: string[] = []
+    const dateWarnings: string[] = []
     let firstOutput = ''
     const controller = compressAbort
 
     void (async () => {
-      for (let i = 0; i < jobs.length; i++) {
-        const job = jobs[i]
-        if (controller.signal.aborted) {
-          stopped = true
-          break
-        }
-        const startEvent: CompressProgressEvent = {
-          itemId: job.id,
-          percent: 0,
-          overallPercent: Math.round((i / total) * 1000) / 10,
-          index: i + 1,
-          total,
-          phase: 'start',
-          name: job.name
-        }
-        send(IPC.compressProgress, startEvent)
-        const result = await compressFile({
-          src: job.src,
-          dst: job.dst,
-          params,
-          dateMs: job.date,
-          allowReplaceSource: path.resolve(job.src).toLowerCase() === path.resolve(job.dst).toLowerCase(),
-          signal: controller.signal,
-          tools: snapshot.tools,
-          fileTimes,
-          onProgress: (pct) => {
-            send(IPC.compressProgress, {
-              itemId: job.id,
-              percent: pct,
-              overallPercent: Math.round(((i + pct / 100) / total) * 1000) / 10,
-              index: i + 1,
-              total,
-              phase: 'progress',
-              name: job.name
-            } satisfies CompressProgressEvent)
+      try {
+        for (let i = 0; i < jobs.length; i++) {
+          const job = jobs[i]
+          if (controller.signal.aborted) {
+            stopped = true
+            break
           }
-        })
-        if (result.ok) {
-          ok += 1
-          firstOutput ||= result.dst
-          outputDirs.add(path.dirname(result.dst))
-        } else {
-          fail += 1
-          if (result.error && result.error !== '已停止') errors.push(`${job.name}：${result.error}`)
+          const startEvent: CompressProgressEvent = {
+            itemId: job.id,
+            percent: 0,
+            overallPercent: Math.round((i / total) * 1000) / 10,
+            index: i + 1,
+            total,
+            phase: 'start',
+            name: job.name
+          }
+          send(IPC.compressProgress, startEvent)
+          const result = await compressFile({
+            src: job.src,
+            dst: job.dst,
+            params,
+            dateMs: job.date,
+            allowReplaceSource: path.resolve(job.src).toLowerCase() === path.resolve(job.dst).toLowerCase(),
+            signal: controller.signal,
+            tools: snapshot.tools,
+            fileTimes,
+            onProgress: (pct) => {
+              send(IPC.compressProgress, {
+                itemId: job.id,
+                percent: pct,
+                overallPercent: Math.round(((i + pct / 100) / total) * 1000) / 10,
+                index: i + 1,
+                total,
+                phase: 'progress',
+                name: job.name
+              } satisfies CompressProgressEvent)
+            }
+          })
+          if (result.ok) {
+            ok += 1
+            firstOutput ||= result.dst
+            outputDirs.add(path.dirname(result.dst))
+          } else {
+            fail += 1
+            if (result.error && result.error !== '已停止') errors.push(`${job.name}：${result.error}`)
+          }
+          const timeSync = timeSyncSummary(result.timeSync)
+          const warning = dateSyncWarning(job.name, result.timeSync)
+          if (warning) dateWarnings.push(warning)
+          send(IPC.compressProgress, {
+            itemId: job.id,
+            percent: result.ok ? 100 : 0,
+            overallPercent: Math.round(((i + 1) / total) * 1000) / 10,
+            index: i + 1,
+            total,
+            phase: controller.signal.aborted ? 'stopped' : result.ok ? 'done' : 'error',
+            name: job.name,
+            beforeSize: result.beforeSize,
+            afterSize: result.afterSize,
+            error: result.error,
+            ...(timeSync ? { timeSync } : {})
+          } satisfies CompressProgressEvent)
+          if (controller.signal.aborted) {
+            stopped = true
+            break
+          }
         }
-        send(IPC.compressProgress, {
-          itemId: job.id,
-          percent: result.ok ? 100 : 0,
-          overallPercent: Math.round(((i + 1) / total) * 1000) / 10,
-          index: i + 1,
+      } catch (err) {
+        // 任何异常（含 webContents.send 抛错）都不能让任务锁永久占住。
+        errors.push(`压制任务异常：${(err as Error).message}`)
+        if (ok + fail < total) fail += 1
+      } finally {
+        if (compressAbort === controller) compressAbort = null
+        const finished: CompressFinishedPayload = {
+          ok,
+          fail,
+          stopped,
           total,
-          phase: controller.signal.aborted ? 'stopped' : result.ok ? 'done' : 'error',
-          name: job.name,
-          beforeSize: result.beforeSize,
-          afterSize: result.afterSize,
-          error: result.error
-        } satisfies CompressProgressEvent)
-        if (controller.signal.aborted) {
-          stopped = true
-          break
+          outputDirs: [...outputDirs],
+          firstOutput,
+          errors,
+          dateWarnings
         }
-      }
-      compressAbort = null
-      const finished: CompressFinishedPayload = {
-        ok,
-        fail,
-        stopped,
-        total,
-        outputDirs: [...outputDirs],
-        firstOutput,
-        errors
-      }
-      if (!stopped && payload.settings.openFolder && firstOutput) {
         try {
-          shell.showItemInFolder(firstOutput)
+          send(IPC.compressFinished, finished)
         } catch {
+          /* 窗口已销毁：任务锁已在 finally 释放，不能再让异常冒泡 */
+        }
+        if (!stopped && payload.settings.openFolder && firstOutput) {
           try {
-            await shell.openPath(path.dirname(firstOutput))
+            shell.showItemInFolder(firstOutput)
           } catch {
-            /* ignore */
+            try {
+              await shell.openPath(path.dirname(firstOutput))
+            } catch {
+              /* ignore */
+            }
           }
         }
       }
-      send(IPC.compressFinished, finished)
     })()
 
     return { ok: true, total }
@@ -530,87 +561,105 @@ export function registerIpc(context: Context): void {
     let fail = 0
     let stopped = false
     const errors: string[] = []
+    const dateWarnings: string[] = []
 
     void (async () => {
-      for (let i = 0; i < items.length; i++) {
-        const item = items[i]
-        if (controller.signal.aborted) {
-          stopped = true
-          break
-        }
-        send(IPC.recoveryProgress, {
-          itemId: item.id,
-          percent: 0,
-          overallPercent: Math.round((i / total) * 1000) / 10,
-          index: i + 1,
-          total,
-          phase: 'start',
-          name: item.display || path.basename(item.path)
-        } satisfies RecoveryProgressEvent)
-        const result =
-          mode === 'A'
-            ? await recoverAItem(item, {
-                signal: controller.signal,
-                tools: snapshot.tools,
-                fileTimes,
-                onProgress: (pct) =>
-                  send(IPC.recoveryProgress, {
-                    itemId: item.id,
-                    percent: pct,
-                    overallPercent: Math.round(((i + pct / 100) / total) * 1000) / 10,
-                    index: i + 1,
-                    total,
-                    phase: 'progress',
-                    name: item.display || path.basename(item.path)
-                  } satisfies RecoveryProgressEvent)
-              })
-            : await recoverBItem(item, {
-                signal: controller.signal,
-                tools: snapshot.tools,
-                fileTimes,
-                onProgress: (pct) =>
-                  send(IPC.recoveryProgress, {
-                    itemId: item.id,
-                    percent: pct,
-                    overallPercent: Math.round(((i + pct / 100) / total) * 1000) / 10,
-                    index: i + 1,
-                    total,
-                    phase: 'progress',
-                    name: item.display || path.basename(item.path)
-                  } satisfies RecoveryProgressEvent)
-              })
-        if (result.ok) ok += 1
-        else {
-          fail += 1
-          if (result.error && result.error !== '已停止') {
-            errors.push(`${item.display || path.basename(item.path)}：${result.error}`)
+      try {
+        for (let i = 0; i < items.length; i++) {
+          const item = items[i]
+          if (controller.signal.aborted) {
+            stopped = true
+            break
+          }
+          send(IPC.recoveryProgress, {
+            itemId: item.id,
+            percent: 0,
+            overallPercent: Math.round((i / total) * 1000) / 10,
+            index: i + 1,
+            total,
+            phase: 'start',
+            name: item.display || path.basename(item.path)
+          } satisfies RecoveryProgressEvent)
+          const result =
+            mode === 'A'
+              ? await recoverAItem(item, {
+                  signal: controller.signal,
+                  tools: snapshot.tools,
+                  fileTimes,
+                  onProgress: (pct) =>
+                    send(IPC.recoveryProgress, {
+                      itemId: item.id,
+                      percent: pct,
+                      overallPercent: Math.round(((i + pct / 100) / total) * 1000) / 10,
+                      index: i + 1,
+                      total,
+                      phase: 'progress',
+                      name: item.display || path.basename(item.path)
+                    } satisfies RecoveryProgressEvent)
+                })
+              : await recoverBItem(item, {
+                  signal: controller.signal,
+                  tools: snapshot.tools,
+                  fileTimes,
+                  onProgress: (pct) =>
+                    send(IPC.recoveryProgress, {
+                      itemId: item.id,
+                      percent: pct,
+                      overallPercent: Math.round(((i + pct / 100) / total) * 1000) / 10,
+                      index: i + 1,
+                      total,
+                      phase: 'progress',
+                      name: item.display || path.basename(item.path)
+                    } satisfies RecoveryProgressEvent)
+                })
+          if (result.ok) ok += 1
+          else {
+            fail += 1
+            if (result.error && result.error !== '已停止') {
+              errors.push(`${item.display || path.basename(item.path)}：${result.error}`)
+            }
+          }
+          const name = item.display || path.basename(item.path)
+          const timeSync = timeSyncSummary(result.timeSync)
+          const warning = dateSyncWarning(name, result.timeSync)
+          if (warning) dateWarnings.push(warning)
+          send(IPC.recoveryProgress, {
+            itemId: item.id,
+            percent: result.ok ? 100 : 0,
+            overallPercent: Math.round(((i + 1) / total) * 1000) / 10,
+            index: i + 1,
+            total,
+            phase: controller.signal.aborted ? 'stopped' : result.ok ? 'done' : 'error',
+            name,
+            remuxed: result.remuxed,
+            elapsed: result.elapsed,
+            error: result.error,
+            ...(timeSync ? { timeSync } : {})
+          } satisfies RecoveryProgressEvent)
+          if (controller.signal.aborted) {
+            stopped = true
+            break
           }
         }
-        send(IPC.recoveryProgress, {
-          itemId: item.id,
-          percent: result.ok ? 100 : 0,
-          overallPercent: Math.round(((i + 1) / total) * 1000) / 10,
-          index: i + 1,
-          total,
-          phase: controller.signal.aborted ? 'stopped' : result.ok ? 'done' : 'error',
-          name: item.display || path.basename(item.path),
-          remuxed: result.remuxed,
-          elapsed: result.elapsed,
-          error: result.error
-        } satisfies RecoveryProgressEvent)
-        if (controller.signal.aborted) {
-          stopped = true
-          break
+      } catch (err) {
+        // 任何异常（含 webContents.send 抛错）都必须释放恢复锁，避免 App 永久卡死。
+        errors.push(`恢复任务异常：${(err as Error).message}`)
+        if (ok + fail < total) fail += 1
+      } finally {
+        if (recoveryAbort === controller) recoveryAbort = null
+        try {
+          send(IPC.recoveryFinished, {
+            ok,
+            fail,
+            stopped,
+            total,
+            errors,
+            dateWarnings
+          } satisfies RecoveryFinishedPayload)
+        } catch {
+          /* 窗口已销毁：锁已在 finally 释放，异常不再冒泡 */
         }
       }
-      recoveryAbort = null
-      send(IPC.recoveryFinished, {
-        ok,
-        fail,
-        stopped,
-        total,
-        errors
-      } satisfies RecoveryFinishedPayload)
     })()
 
     return { ok: true, total }

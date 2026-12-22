@@ -170,6 +170,12 @@ export interface CompressJob {
   date: number | null
 }
 
+/** 文件系统时间（拍摄日期第三层）同步结果摘要；ok=false 时界面必须显式提示。 */
+export interface TimeSyncSummary {
+  ok: boolean
+  error: string
+}
+
 export interface CompressProgressEvent {
   itemId: string
   percent: number
@@ -181,6 +187,8 @@ export interface CompressProgressEvent {
   beforeSize?: number
   afterSize?: number
   error?: string
+  /** 系统创建/修改时间同步结果；仅在 done/error 且有结果时携带。 */
+  timeSync?: TimeSyncSummary
 }
 
 export interface RecoveryProgressEvent {
@@ -194,6 +202,8 @@ export interface RecoveryProgressEvent {
   remuxed?: boolean
   elapsed?: number
   error?: string
+  /** 系统创建/修改时间同步结果；ok=false 表示日期恢复未真正完成。 */
+  timeSync?: TimeSyncSummary
 }
 
 export interface FfmpegStatus {
@@ -324,6 +334,8 @@ export interface CompressFinishedPayload {
   outputDirs: string[]
   firstOutput: string
   errors: string[]
+  /** 成品已落地但文件系统拍摄日期同步失败的逐条警告（也会计入 fail）。 */
+  dateWarnings?: string[]
 }
 
 export interface RecoveryFinishedPayload {
@@ -332,6 +344,8 @@ export interface RecoveryFinishedPayload {
   stopped: boolean
   total: number
   errors: string[]
+  /** 容器日期已写入但系统时间同步失败的逐条警告（也会计入 fail）。 */
+  dateWarnings?: string[]
 }
 
 /** 无损裁剪的入点吸附方向：prev = 向前找关键帧（保留更多画面），next = 向后找（丢掉入点前画面）。 */
